@@ -34,9 +34,28 @@ sudo systemctl enable --now tapegw
 tapegw status
 ```
 
-Needs Linux with systemd, Python 3.11 or newer, `mtx`, `sg3_utils`, FUSE and LTFS
-(`deploy/ltfs_build_rocky9.sh` builds LTFS from source). From a git checkout, build versitygw and the
-plugin with `deploy/build_versitygw.sh`, or use `s3_frontend = "builtin"`.
+Needs Linux with systemd, Python 3.11 or newer, `mtx`, `sg3_utils`, FUSE and LTFS.
+
+## Building from source
+
+Two parts are compiled from source; both have a script in `deploy/`:
+
+* **LTFS** (always, no distribution packages it): `sudo ./deploy/ltfs_build.sh` installs the build
+  dependencies (dnf, apt-get or zypper), builds the open-source LTFS and installs `ltfs`, `mkltfs` and
+  `ltfsck` to `/usr/local/bin`. `LTFS_REF=<tag>` picks a version.
+* **versitygw and the tapegw plugin** (only when the prebuilt pair does not run, from a git checkout, or
+  for a newer versitygw): `sudo ./deploy/build_versitygw.sh` downloads Go, builds both with the same
+  toolchain and installs them to `/opt/tapegw/libexec`. Options: `VGW_REF`, `PREFIX`, `GOPROXY=direct`,
+  `OUT=<dir>`. Without it, tapegw also runs with its own S3 server (`s3_frontend = "builtin"`).
+
+Own release archive from a git checkout:
+
+```
+sudo OUT=$PWD/vendor ./deploy/build_versitygw.sh
+./deploy/make_release.sh            # dist/tapegw-<version>.tar.gz and its .sha256
+```
+
+Details: [Guide, Building from source](docs/guide.md#building-from-source).
 
 ## Documentation
 

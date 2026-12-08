@@ -29,6 +29,7 @@ Download the release archive (`tapegw-<version>.tar.gz`, with the prebuilt versi
    - [9. Service](#9-service)
    - [10. Cartridges, firewall and first test](#10-cartridges-firewall-and-first-test)
    - [11. HTTPS (recommended before users connect)](#11-https-recommended-before-users-connect)
+   - [Building from source](#building-from-source)
    - [Updates](#updates)
 4. [Archiving with Starfish Storage](#archiving-with-starfish-storage)
    - [Archive target](#archive-target)
@@ -300,7 +301,7 @@ Ten steps take a prepared server to a first object on two LTO-9 cartridges. They
 
 1. Check the hardware: `lsscsi -g | grep -E 'ULTRIUM-TD9|mediumx'` lists both LTO-9 drives and the changer.
 2. Install packages: on Rocky/RHEL 9 `dnf install -y python3.11 python3.11-psycopg2 mtx sg3_utils lsscsi fuse`; on other distributions `./install.sh --deps` in step 4 installs the equivalents.
-3. Build LTFS: `./ltfs_build_rocky9.sh`; the last lines list the drives under "Tape Device list".
+3. Build LTFS: `./ltfs_build.sh`; the last lines list the drives under "Tape Device list".
 4. Install tapegw: `tar xzf tapegw-1.3.0.tar.gz -C /root/src`, then `cd /root/src/tapegw-1.3.0 && ./install.sh`.
 5. Create the catalog database: `sudo -u postgres createuser root` and `sudo -u postgres createdb -O root -E UTF8 -T template0 tapegw`.
 6. Create the config: copy `/etc/tapegw/tapegw.example.toml` to `/etc/tapegw/tapegw.toml` and set the values in the configuration table (detailed guide, step 8).
@@ -353,10 +354,10 @@ zypper install python311 python311-psycopg2 mtx sg3_utils lsscsi fuse
 
 ### 4. LTFS
 
-IBM's packaged LTFS needs Fix Central access, so this system uses the open-source LTFS from GitHub. `ltfs_build_rocky9.sh` installs the build dependencies, fetches the source with its `uthash` submodule, builds it and installs `ltfs`, `mkltfs` and `ltfsck` into `/usr/local/bin`.
+IBM's packaged LTFS needs Fix Central access, so this system uses the open-source LTFS from GitHub. `ltfs_build.sh` installs the build dependencies, fetches the source with its `uthash` submodule, builds it and installs `ltfs`, `mkltfs` and `ltfsck` into `/usr/local/bin`.
 
 ```
-./ltfs_build_rocky9.sh
+./ltfs_build.sh
 ltfs -o device_list
 ```
 
@@ -474,6 +475,31 @@ Check: create the bucket, upload a test file, run `tapegw flush`, and confirm wi
 ### 11. HTTPS (recommended before users connect)
 
 Set `tls_cert` and `tls_key` in `tapegw.toml` to a certificate from the internal CA; tapegw passes them to versitygw. The certificate must name `tapegw.example.org` and the short name `tapegw`. Restart, then give clients `https://tapegw.example.org:8333`. Until then keys and data cross the network unencrypted.
+
+### Building from source
+
+Two parts are compiled from source; everything else comes from the distribution's packages.
+
+| Part | When | Script |
+|---|---|---|
+| LTFS (`ltfs`, `mkltfs`, `ltfsck`) | always: no distribution packages the open-source LTFS | `deploy/ltfs_build.sh` |
+| versitygw and the tapegw plugin | the prebuilt pair in the release archive does not run (CPU other than x86_64, glibc older than 2.34), a git checkout without `vendor/` binaries, or a newer versitygw | `deploy/build_versitygw.sh` |
+
+**LTFS.** `sudo ./deploy/ltfs_build.sh` installs the build dependencies with dnf (Rocky/RHEL/Alma 9, Fedora; tested on Rocky 9.4), apt-get (Debian 12, Ubuntu 22.04/24.04) or zypper (SUSE), the last two not tested yet. It fetches the source with its `uthash` submodule from [github.com/LinearTapeFileSystem/ltfs](https://github.com/LinearTapeFileSystem/ltfs), builds it and installs to `/usr/local/bin`. Options: `LTFS_REF=<tag or commit>` for a given version, `SRC=<dir>` for the source folder. Without access to github.com, clone the repository elsewhere with `git clone --recursive`, copy it to `/usr/local/src/ltfs` and run the script again. The full output goes to `/var/tmp/ltfs_build_<time>.log`. The old name `ltfs_build_rocky9.sh` still works.
+
+**versitygw and the plugin.** `sudo ./deploy/build_versitygw.sh` installs git, gcc and make, downloads Go 1.26.0 to `/usr/local/go`, clones versitygw at the tested commit and builds versitygw and the plugin with the same toolchain and flags (a Go plugin only loads into the binary it was built with). It installs both into `/opt/tapegw/libexec`; restart tapegw afterwards when no tape job is running. Works on x86_64 and ARM64. Options:
+
+- `VGW_REF=<commit or tag>`: another versitygw version (not tested with the plugin).
+- `PREFIX=<dir>`: another installation folder than `/opt/tapegw`.
+- `GOPROXY=direct`: when downloads from proxy.golang.org are blocked.
+- `OUT=<dir>`: write the pair together with `SHA256SUMS` and `BUILD-INFO` into this folder instead of installing it.
+
+**Own release archive.** From a git checkout: build the pair into `vendor/`, then pack the archive.
+
+```
+sudo OUT=$PWD/vendor ./deploy/build_versitygw.sh
+./deploy/make_release.sh            # dist/tapegw-<version>.tar.gz and its .sha256
+```
 
 ### Updates
 
@@ -631,7 +657,7 @@ The catalog is the one thing that must not be lost: it maps every bucket and key
 | --- | --- | --- | --- |
 | Catalog | PostgreSQL database `tapegw`, dumped to `/var/lib/pgsql/backups/tapegw/` | nightly (02:15), and after large archive jobs | maps keys to cartridges, records cartridge states, offsite locations and bucket renames |
 | Configuration | `/etc/tapegw/tapegw.toml` | after every change | keys, paths, drive mapping, catalog URL |
-| Software | `tapegw-<version>.tar.gz` (installed with its `install.sh`), `ltfs_build_rocky9.sh` | each new version | reinstall the same version |
+| Software | `tapegw-<version>.tar.gz` (installed with its `install.sh`), `ltfs_build.sh` | each new version | reinstall the same version |
 | Library record | i6000 **Reports → Library Configuration Record** | after library changes | partitions, drives, element addresses, control path |
 
 The dump directory is separate from the other backup application's catalog backups in `/var/lib/pgsql/backups`. Do not store backups on `/data`: it holds the disk cache and fails together with it. The config file contains the S3 secret key, so keep its backup readable for root only.
@@ -916,7 +942,7 @@ The IBM `lin_tape` driver and IBM's packaged LTFS are not needed.
 
 | Part | Source | License |
 | --- | --- | --- |
-| `ltfs`, `mkltfs`, `ltfsck` 2.4.9.1 | the SNIA reference implementation, [github.com/LinearTapeFileSystem/ltfs](https://github.com/LinearTapeFileSystem/ltfs), built on the server by `ltfs_build_rocky9.sh` (fetches the source and its `uthash` submodule, builds, installs to `/usr/local/bin`) | BSD |
+| `ltfs`, `mkltfs`, `ltfsck` 2.4.9.1 | the SNIA reference implementation, [github.com/LinearTapeFileSystem/ltfs](https://github.com/LinearTapeFileSystem/ltfs), built on the server by `ltfs_build.sh` (fetches the source and its `uthash` submodule, builds, installs to `/usr/local/bin`) | BSD |
 | Format specification | ISO/IEC 20919:2021, from the SNIA LTFS specification 2.5.1 | open standard |
 
 **S3 server and tapegw**

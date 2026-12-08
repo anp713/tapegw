@@ -339,7 +339,7 @@ the command in /usr/local/bin/tapegw and the service in /etc/systemd/system/tape
 It creates /etc/tapegw/tapegw.toml only once and never restarts a running tapegw.
 
 Requirements: systemd, Python 3.11 or newer, mtx, sg3_utils, lsscsi, FUSE, LTFS
-(deploy/ltfs_build_rocky9.sh builds it on RHEL-like systems), psycopg2 for a PostgreSQL catalog.
+(deploy/ltfs_build.sh builds it on dnf, apt-get and zypper systems), psycopg2 for a PostgreSQL catalog.
 The prebuilt versitygw needs x86_64 and glibc 2.34+ (for example RHEL/Rocky/Alma 9, Debian 12,
 Ubuntu 22.04 and newer); elsewhere run deploy/build_versitygw.sh, or use s3_frontend = "builtin".
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* `deploy/ltfs_build.sh` (was `ltfs_build_rocky9.sh`, old name kept): also Debian/Ubuntu (apt-get) and SUSE (zypper), `LTFS_REF` for a given version.
+* `deploy/build_versitygw.sh`: `OUT=<dir>` writes the pair with `SHA256SUMS` and `BUILD-INFO`, for own release archives.
+* Docs: "Building from source" in README and guide.
+
 ## 1.3.0 (2026-12-08)
 
 * Copy sets: every cartridge holds copy 1 or copy 2; copy 1 and copy 2 of the data always land on separate
