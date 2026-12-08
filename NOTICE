@@ -1,0 +1,9 @@
+tapegw - S3 gateway for LTFS tape libraries
+Copyright 2026 anp713
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Release archives include an unmodified build of versitygw
+(https://github.com/versity/versitygw, commit 5c08868c6f07264167017e69de05bedfdf784ac6),
+Copyright 2023 Versity Software, licensed under the Apache License, Version 2.0.
+Its license and notice files are in vendor/versitygw-LICENSE and vendor/versitygw-NOTICE.

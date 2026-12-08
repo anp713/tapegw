@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tapegw monitor</title>
+<style>
+  :root {
+    --bg: #0E1318; --panel: #161C24; --line: #232C37; --text: #E8EDF2; --muted: #9BA8B6;
+    --blue: #60A5FA; --teal: #2DD4BF; --amber: #FBBF24; --full: #5B8DEF; --grey: #4A5868; --red: #F87171;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+         font-variant-numeric: tabular-nums; }
+  main { max-width: 1360px; margin: 0 auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 14px; font-weight: 600; margin: 0 0 10px; }
+  .muted { color: var(--muted); }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; min-width: 0; }
+  .tile { flex: 1 1 230px; }
+  .tile .big { font-size: 30px; font-weight: 700; margin-top: 4px; }
+  .bar { position: relative; height: 10px; background: var(--line); border-radius: 5px; margin-top: 10px; }
+  .bar > div { height: 10px; border-radius: 5px; }
+  .mark { position: absolute; top: -3px; width: 2px; height: 16px; }
+  .drive { flex: 1 1 170px; display: flex; flex-direction: column; gap: 6px; }
+  .chip { display: inline-block; border-radius: 999px; padding: 2px 10px; font-weight: 600; font-size: 12px; }
+  .s-write { background: rgba(45,212,191,.14); color: #5EEAD4; }
+  .s-busy  { background: rgba(251,191,36,.14); color: #FCD34D; }
+  .s-idle  { background: rgba(96,165,250,.14); color: #93C5FD; }
+  .s-empty { background: rgba(155,168,182,.12); color: var(--muted); }
+  .grid { display: flex; flex-wrap: wrap; gap: 4px; }
+  .cell { width: 22px; height: 22px; border-radius: 4px; position: relative; overflow: hidden; background: var(--line); }
+  .cell > i { position: absolute; left: 0; right: 0; bottom: 0; display: block; }
+  .cell.drive-in { box-shadow: 0 0 0 2px #fff; }
+  .cell.absent { outline: 2px solid var(--amber); outline-offset: -2px; }
+  .cpy { display: inline-block; border-radius: 999px; padding: 1px 9px; font-weight: 700; font-size: 12px; white-space: nowrap;
+         border: 1px solid currentColor; }
+  .cgroup { border-left: 4px solid var(--line); padding: 4px 0 6px 10px; margin-bottom: 10px; }
+  .cgroup .ghead { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; color: var(--muted); font-size: 13px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); }
+  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; }
+  table { width: 100%; border-collapse: collapse; text-align: left; }
+  th { color: var(--muted); font-weight: 500; padding: 8px 10px; white-space: nowrap; }
+  th button { all: unset; cursor: pointer; }
+  th button:focus-visible { outline: 2px solid var(--blue); }
+  td { padding: 8px 10px; border-top: 1px solid var(--line); white-space: nowrap; }
+  .fill { width: 120px; height: 8px; background: var(--line); border-radius: 4px; display: inline-block; vertical-align: middle; }
+  .fill > div { height: 8px; border-radius: 4px; }
+  .alert { display: flex; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .alert:first-of-type { border-top: 0; }
+  .badge { min-width: 64px; text-align: center; border-radius: 6px; padding: 1px 8px; font-weight: 600; font-size: 12px; }
+  #conn { font-weight: 600; }
+  svg text { fill: var(--muted); font-size: 11px; }
+  .scroll { overflow-x: auto; }
+  .tabs { display: flex; gap: 6px; }
+  .tabs button, .btn { font: inherit; font-weight: 600; border: 1px solid var(--line); border-radius: 8px; min-height: 36px;
+                       padding: 0 14px; background: transparent; color: var(--muted); cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: #2A3644; color: #fff; }
+  .tabs button:focus-visible, .btn:focus-visible, select:focus-visible, input:focus-visible, .linkbtn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  select, input[type=search] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+                               border-radius: 8px; min-height: 36px; padding: 0 10px; }
+  .linkbtn { all: unset; cursor: pointer; color: #93C5FD; }
+  .linkbtn:hover { text-decoration: underline; }
+  .btn-primary { background: #1D4ED8; border-color: #1D4ED8; color: #fff; }
+  .btn-primary:hover { background: #1E40AF; }
+  .btn-sm { min-height: 30px; padding: 0 10px; font-size: 12px; }
+  .confirm { border: 1px solid #1D4ED8; background: rgba(29,78,216,.12); border-radius: 10px; padding: 12px 14px; }
+  .confirm .err { color: #FCA5A5; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .job { padding: 10px 0; border-top: 1px solid var(--line); }
+  .job:first-child { border-top: 0; }
+  .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .confirm input[type=text] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; min-height: 34px; padding: 0 10px; min-width: 240px; }
+  .confirm label { display: inline-flex; gap: 6px; align-items: center; }
+  .warn { color: #FCD34D; }
+  #f-crumbs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1 style="display:inline;margin-right:10px">tapegw</h1><span class="muted" id="sub">monitor</span></div>
+    <nav class="tabs" aria-label="Views">
+      <button type="button" data-view="overview" aria-pressed="true">Overview</button>
+      <button type="button" data-view="files" aria-pressed="false">Files</button>
+      <button type="button" data-view="maint" aria-pressed="false">Maintenance</button>
+    </nav>
+    <div class="muted">Updated <span id="updated">never</span> &middot; <span id="conn">connecting</span></div>
+  </header>
+
+  <div id="view-overview" style="display:flex;flex-direction:column;gap:16px">
+
+  <section class="row" aria-label="Summary">
+    <div class="card tile"><div class="muted">Stored</div><div class="big" id="t-stored">-</div><div class="muted" id="t-stored-sub"></div></div>
+    <div class="card tile"><div class="muted">Disk cache</div><div class="big" id="t-cache">-</div>
+      <div class="bar" id="cachebar"><div id="cachefill" style="width:0;background:var(--blue)"></div>
+        <span class="mark" id="mark-low" style="background:var(--muted)"></span><span class="mark" id="mark-high" style="background:var(--red)"></span></div>
+      <div class="muted" id="t-cache-sub" style="margin-top:8px"></div></div>
+    <div class="card tile"><div class="muted">Waiting for tape</div><div class="big" id="t-staged">-</div><div class="muted" id="t-staged-sub"></div></div>
+    <div class="card tile"><div class="muted">Recalls in progress</div><div class="big" id="t-recalls">-</div><div class="muted" id="t-recalls-sub"></div></div>
+  </section>
+
+  <section aria-label="Drives">
+    <div class="row" id="drives"></div>
+  </section>
+
+  <section class="row">
+    <div class="card" style="flex:2 1 560px">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px">
+        <h2>Throughput since this page was opened</h2>
+        <div class="legend">
+          <span><span class="dot" style="background:var(--teal);height:4px"></span>Tape writes</span>
+          <span><span class="dot" style="background:var(--blue);height:3px"></span>Net uploads</span>
+        </div>
+      </div>
+      <svg id="chart" viewBox="0 0 640 210" style="width:100%;height:auto" role="img" aria-label="Throughput chart"></svg>
+      <div class="muted">MB/s, measured from catalog totals every 10 s. Net uploads drop when objects are deleted.</div>
+    </div>
+    <div class="card" style="flex:1 1 320px">
+      <h2>Alerts</h2>
+      <div id="alerts"></div>
+      <h2 style="margin-top:16px">Maintenance jobs</h2>
+      <div id="mjobs" class="muted">None.</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;margin-bottom:12px">
+      <h2 id="tapes-title" style="margin:0">Cartridges</h2>
+      <div class="legend">
+        <span><span class="dot" style="background:var(--teal)"></span>Active</span>
+        <span><span class="dot" style="background:var(--full)"></span>Full</span>
+        <span><span class="dot" style="background:var(--grey)"></span>New (blank)</span>
+        <span><span class="dot" style="background:var(--red)"></span>Retired</span>
+        <span><span class="dot" style="background:#A78BFA"></span>Offsite</span>
+        <span><span class="dot" style="outline:2px solid var(--amber);outline-offset:-2px"></span>Not in library</span>
+        <span><span class="dot" style="box-shadow:0 0 0 2px #fff"></span>In a drive</span>
+        <span id="copy-legend"></span>
+      </div>
+    </div>
+    <div id="grid"></div>
+    <div class="muted" style="margin:10px 0 14px">Each square fills from the bottom with the share of the cartridge already written.</div>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th><button data-k="barcode">Barcode</button></th><th><button data-k="copy_set">Copy</button></th><th><button data-k="state">State</button></th>
+          <th><button data-k="written_bytes">Written</button></th><th><button data-k="dead_bytes">Dead</button></th>
+          <th><button data-k="objects">Objects</button></th><th><button data-k="last_used">Last used</button></th>
+          <th><button data-k="verified">Verified</button></th>
+          <th>Location</th></tr></thead>
+        <tbody id="tapes"></tbody>
+      </table>
+    </div>
+  </section>
+  </div>
+
+  <div id="view-files" hidden>
+    <section class="card" style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+        <label for="f-bucket" class="muted">Bucket</label>
+        <select id="f-bucket"></select>
+        <label for="f-filter" class="muted">Filter (name starts with)</label>
+        <input id="f-filter" type="search" placeholder="e.g. 2026/">
+        <button type="button" id="f-refresh" class="btn">Refresh</button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">
+        <nav id="f-crumbs" aria-label="Folder path"></nav>
+        <button type="button" id="r-folder" class="btn btn-primary" hidden>Restore this folder from tape</button>
+      </div>
+      <div id="r-confirm" class="confirm" hidden role="region" aria-live="polite"></div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Name</th><th style="text-align:right">Size</th><th>Uploaded</th><th>Location</th><th><span class="sr">Actions</span></th></tr></thead>
+          <tbody id="f-rows"></tbody>
+        </table>
+      </div>
+      <div style="display:flex;gap:12px;align-items:center">
+        <button type="button" id="f-more" class="btn" hidden>Load more</button>
+        <span class="muted" id="f-info"></span>
+      </div>
+      <div class="legend">
+        <span><span class="chip s-write">cache + tape</span> fast to read</span>
+        <span><span class="chip s-busy">tape only</span> first read waits for a tape mount</span>
+        <span><span class="chip s-idle">cache only</span> not yet on tape</span>
+      </div>
+    </section>
+    <section class="card" id="r-panel" style="margin-top:16px">
+      <h2>Restores from tape</h2>
+      <div class="muted" style="margin-bottom:8px">A restore reads files from tape into the disk cache. Each cartridge is mounted once and read in order. Afterwards the files open at disk speed until the cache ages them out.</div>
+      <div id="r-jobs"></div>
+    </section>
+  </div>
+
+  <div id="view-maint" hidden>
+    <section class="card" style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">
+        <h2 style="margin:0">Cartridge maintenance</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" id="m-prep-all" class="btn btn-primary" hidden>Prepare all blank cartridges</button>
+          <button type="button" id="m-refresh" class="btn">Refresh</button>
+        </div>
+      </div>
+      <div class="muted">Jobs that need a drive run one at a time and step aside when someone is waiting to read from tape. The tape writer leaves a cartridge alone while a job works on it.</div>
+      <div id="m-denied" class="confirm" hidden>Maintenance actions are switched off on this port. Set <code>ui_allow_maintenance = true</code> in the gateway config, or use the admin page on the server.</div>
+      <div id="m-confirm" class="confirm" hidden role="region" aria-live="polite"></div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Barcode</th><th>Copy</th><th>State</th><th>Written</th><th style="text-align:right">Objects</th><th>Last verify</th><th>Offsite</th><th>Location</th><th><span class="sr">Actions</span></th></tr></thead>
+          <tbody id="m-rows"></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="card" style="margin-top:16px">
+      <h2>Jobs</h2>
+      <div id="m-jobs" class="muted">No jobs yet.</div>
+    </section>
+  </div>
+
+  <div class="muted" style="font-size:12px">View of the gateway admin API. The overview refreshes every 10 seconds; the file list on demand. Actions on this page depend on the gateway's settings for this port.</div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var REFRESH = 10000, HIST = 360;
+  var hist = [], last = null, tapesData = [], sortKey = "barcode", sortDir = 1;
+  var COPYCOL = ["#38BDF8", "#F472B6", "#FB923C", "#A3E635"];
+  function copyCol(n) { return COPYCOL[(n - 1) % COPYCOL.length]; }
+  function copyPill(n) {
+    return n ? '<span class="cpy" style="color:' + copyCol(n) + ';background:' + copyCol(n) + '22">Copy ' + n + "</span>"
+             : '<span class="muted" title="no data written yet: gets a copy set with its first write">-</span>';
+  }
+  var COLORS = { active: "var(--teal)", full: "var(--full)", "new": "var(--grey)", retired: "var(--red)", offsite: "#A78BFA" };
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]; }); }
+  function size(b) {
+    if (b == null) return "-";
+    var u = ["B","KB","MB","GB","TB","PB"], i = 0;
+    while (Math.abs(b) >= 1000 && i < u.length - 1) { b /= 1000; i++; }
+    return (i ? b.toFixed(b < 10 ? 2 : 1) : b) + " " + u[i];
+  }
+  function num(n) { return (n || 0).toLocaleString("en-US"); }
+  function ago(t) {
+    if (!t) return "-";
+    var s = Math.max(0, Date.now() / 1000 - t);
+    if (s < 90) return Math.round(s) + " s ago";
+    if (s < 5400) return Math.round(s / 60) + " min ago";
+    if (s < 172800) return Math.round(s / 3600) + " h ago";
+    return Math.round(s / 86400) + " d ago";
+  }
+  function getJSON(url) {
+    return fetch(url, { cache: "no-store", credentials: "same-origin" }).then(function (r) {
+      if (!r.ok) throw new Error(url + ": HTTP " + r.status);
+      return r.json();
+    });
+  }
+
+  function renderStatus(s) {
+    $("t-stored").textContent = size(s.bytes);
+    $("t-stored-sub").textContent = num(s.objects) + " objects, " + s.copies + (s.copies === 1 ? " copy" : " copies") + " each";
+    var pct = s.cache_max_bytes ? 100 * s.cache_bytes / s.cache_max_bytes : 0;
+    $("t-cache").textContent = size(s.cache_bytes);
+    $("cachefill").style.width = Math.min(100, pct).toFixed(1) + "%";
+    $("cachefill").style.background = pct >= s.cache_high_pct ? "var(--amber)" : "var(--blue)";
+    $("mark-low").style.left = s.cache_low_pct + "%";
+    $("mark-high").style.left = s.cache_high_pct + "%";
+    $("t-cache-sub").textContent = pct.toFixed(1) + " % of " + size(s.cache_max_bytes) + "; evicts above " + s.cache_high_pct + " % down to " + s.cache_low_pct + " %";
+    $("t-staged").textContent = size(s.staged_bytes);
+    $("t-staged-sub").textContent = num(s.staged_objects) + " objects not yet on " + s.copies + " tape(s); batch starts at " + size(s.batch_min_bytes);
+    $("t-recalls").textContent = num(s.recalls_pending);
+    $("t-recalls-sub").textContent = s.recalls_pending ? "clients are waiting for tape reads" : "no client is waiting";
+    $("sub").textContent = s.drives.length + " drives, up to " + s.max_writers + " writer" + (s.max_writers === 1 ? "" : "s");
+
+    var writing = {}; (s.writing || []).forEach(function (b) { writing[b] = 1; });
+    var maint = {}; (s.maintenance || []).forEach(function (b) { maint[b] = 1; });
+    $("drives").innerHTML = s.drives.map(function (d) {
+      var st, cls;
+      if (!d.barcode) { st = "Empty"; cls = "s-empty"; }
+      else if (d.busy && writing[d.barcode]) { st = "Writing"; cls = "s-write"; }
+      else if (d.busy && maint[d.barcode]) { st = "Maintenance"; cls = "s-busy"; }
+      else if (d.busy) { st = "Reading or formatting"; cls = "s-busy"; }
+      else if (d.mounted) { st = "Mounted, idle"; cls = "s-idle"; }
+      else { st = "Loaded"; cls = "s-idle"; }
+      return '<div class="card drive"><div style="display:flex;justify-content:space-between;gap:8px">' +
+        '<strong>Drive ' + d.drive + '</strong><span class="chip ' + cls + '">' + st + '</span></div>' +
+        '<div style="font-size:20px;font-weight:600">' + (d.barcode ? esc(d.barcode) : '<span class="muted">-</span>') + '</div></div>';
+    }).join("");
+  }
+
+  function renderTapes(t, s) {
+    var cap = (s && s.tape_capacity_bytes) || 1;
+    tapesData = t.tapes;
+    var counts = {};
+    t.tapes.forEach(function (x) { counts[x.state] = (counts[x.state] || 0) + 1; });
+    $("tapes-title").textContent = "Cartridges: " + t.tapes.length + " registered (" +
+      Object.keys(counts).sort().map(function (k) { return counts[k] + " " + k; }).join(", ") + ")" +
+      (t.unregistered_in_library.length ? ", " + t.unregistered_in_library.length + " more in the library not registered" : "");
+    var nCopies = (s && s.copies) || 1;
+    var cell = function (x) {
+      var f = Math.min(100, 100 * x.written_bytes / cap);
+      var col = COLORS[x.state] || "var(--grey)";
+      var tip = x.barcode + (x.copy_set ? " - copy " + x.copy_set : "") + " - " + x.state + ", " + size(x.written_bytes) + " written (" + f.toFixed(0) + " %), " +
+                num(x.objects) + " objects" + (x.in_drive ? ", in a drive" : "") +
+                (x.state === "offsite" ? ", offsite: " + (x.location || "?") : (x.in_library ? "" : ", NOT in the library"));
+      return '<div class="cell' + (x.in_drive ? " drive-in" : "") + (x.in_library || x.state === "offsite" ? "" : " absent") + '" title="' + esc(tip) +
+             '" role="img" aria-label="' + esc(tip) + '"><i style="height:' + (x.state === "new" ? 100 : Math.max(8, f)) +
+             '%;background:' + col + '"></i></div>';
+    };
+    if (nCopies > 1) {
+      var groups = [];
+      for (var g = 1; g <= nCopies; g++) groups.push(g);
+      groups.push(null);
+      $("grid").innerHTML = groups.map(function (g) {
+        var members = t.tapes.filter(function (x) { return g === null ? !x.copy_set : x.copy_set === g; });
+        if (!members.length) return "";
+        var used = members.reduce(function (n, x) { return n + (x.written_bytes || 0); }, 0);
+        var head = g === null ? '<span class="muted">Not yet written: no copy set</span>'
+                              : copyPill(g) + "<span>" + members.length + " cartridge(s), " + size(used) + " written</span>";
+        return '<div class="cgroup" style="border-left-color:' + (g ? copyCol(g) : "var(--line)") + '"><div class="ghead">' + head +
+               '</div><div class="grid">' + members.map(cell).join("") + "</div></div>";
+      }).join("");
+      var lg = [];
+      for (var c = 1; c <= nCopies; c++) lg.push(copyPill(c));
+      $("copy-legend").innerHTML = lg.join(" ");
+    } else {
+      $("grid").innerHTML = '<div class="grid">' + t.tapes.map(cell).join("") + "</div>";
+    }
+    renderTable(cap);
+  }
+
+  function renderTable(cap) {
+    cap = cap || (last && last.s.tape_capacity_bytes) || 1;
+    var rows = tapesData.slice().sort(function (a, b) {
+      var x = a[sortKey], y = b[sortKey];
+      if (x == null) x = ""; if (y == null) y = "";
+      return (x > y ? 1 : x < y ? -1 : 0) * sortDir;
+    });
+    $("tapes").innerHTML = rows.map(function (x) {
+      var f = Math.min(100, 100 * x.written_bytes / cap);
+      return "<tr><td><strong>" + esc(x.barcode) + "</strong></td><td>" + copyPill(x.copy_set) + "</td><td>" + esc(x.state) + "</td>" +
+        '<td><span class="fill"><div style="width:' + f.toFixed(1) + '%;background:' + (COLORS[x.state] || "var(--grey)") + '"></div></span> ' +
+        size(x.written_bytes) + "</td><td>" + size(x.dead_bytes) + "</td><td>" + num(x.objects) + "</td><td>" + ago(x.last_used) +
+        "</td><td>" + (x.verified ? new Date(x.verified * 1000).toLocaleDateString() + (x.verify_result && x.verify_result.indexOf("bad") >= 0 ? ' <span style="color:var(--red)">' + esc(x.verify_result) + "</span>" : "") : '<span class="muted">never</span>') +
+        "</td><td>" + (x.state === "offsite" ? "offsite: " + esc(x.location || "?") : x.in_drive ? "in a drive" : x.in_library ? "in library" : '<span style="color:var(--amber)">not in library</span>') + "</td></tr>";
+    }).join("");
+  }
+
+  function renderAlerts(s, t) {
+    var a = [];
+    var absent = t.tapes.filter(function (x) { return !x.in_library && x.state !== "retired" && x.state !== "offsite"; });
+    if (absent.length) a.push(["Warning", absent.length + " registered cartridge(s) not in the library: " +
+      absent.slice(0, 6).map(function (x) { return x.barcode; }).join(", ") + (absent.length > 6 ? " ..." : "") + ". Objects on them cannot be recalled."]);
+    var pct = s.cache_max_bytes ? 100 * s.cache_bytes / s.cache_max_bytes : 0;
+    if (pct >= s.cache_high_pct) a.push(["Warning", "Disk cache at " + pct.toFixed(1) + " %. If nothing can be evicted, uploads will be refused."]);
+    var writable = t.tapes.filter(function (x) { return (x.state === "active" || x.state === "new") && x.in_library; });
+    var badv = t.tapes.filter(function (x) { return x.verify_result && x.verify_result.indexOf("bad") >= 0; });
+    if (badv.length) a.push(["Warning", "Verify found damaged objects on " + badv.map(function (x) { return x.barcode; }).join(", ") + ". Run `tapegw tapes verify --repair`."]);
+    if (writable.length < s.copies) a.push(["Warning", "Only " + writable.length + " writable cartridge(s); " + s.copies + " needed for a full copy set."]);
+    else if (s.copies > 1) {
+      for (var c = 1; c <= s.copies; c++) {
+        var forSet = writable.filter(function (x) { return x.copy_set === c || !x.copy_set; });
+        if (!forSet.length) a.push(["Warning", "No writable cartridge for copy " + c + ": copy " + c + " cannot be written until a blank cartridge is added or prepared."]);
+      }
+    }
+    else if (writable.length < 2 * Math.max(1, s.max_writers)) a.push(["Info", writable.length + " writable cartridges left. Register more with `tapegw tapes add`."]);
+    if (t.unregistered_in_library.length) a.push(["Info", t.unregistered_in_library.length + " cartridge(s) in the library are not registered."]);
+    $("alerts").innerHTML = a.length ? a.map(function (x) {
+      var warn = x[0] === "Warning";
+      return '<div class="alert"><span class="badge" style="background:' + (warn ? "rgba(251,191,36,.14);color:#FCD34D" : "rgba(96,165,250,.14);color:#93C5FD") +
+             '">' + x[0] + "</span><span>" + esc(x[1]) + "</span></div>";
+    }).join("") : '<div class="muted">No alerts.</div>';
+  }
+
+  function sample(s, t) {
+    var written = t.tapes.reduce(function (n, x) { return n + (x.written_bytes || 0); }, 0);
+    var now = s.time || Date.now() / 1000;
+    if (last) {
+      var dt = now - last.t;
+      if (dt > 0) {
+        hist.push({ t: now, w: Math.max(0, (written - last.w) / dt / 1e6), i: (s.bytes - last.b) / dt / 1e6 });
+        if (hist.length > HIST) hist.shift();
+      }
+    }
+    last = { t: now, w: written, b: s.bytes, s: s };
+    drawChart();
+  }
+
+  function drawChart() {
+    var W = 600, H = 170, X0 = 40, Y0 = 10;
+    var max = 100;
+    hist.forEach(function (p) { max = Math.max(max, p.w, p.i); });
+    max = Math.ceil(max / 100) * 100;
+    function pts(k) {
+      var n = hist.length;
+      return hist.map(function (p, j) {
+        var x = X0 + (n < 2 ? W : j * W / (n - 1)), v = Math.max(0, p[k]);
+        return x.toFixed(1) + "," + (Y0 + H - v / max * H).toFixed(1);
+      }).join(" ");
+    }
+    var span = hist.length > 1 ? Math.round((hist[hist.length - 1].t - hist[0].t) / 60) : 0;
+    $("chart").innerHTML =
+      '<g stroke="#232C37"><line x1="40" y1="10" x2="640" y2="10"/><line x1="40" y1="95" x2="640" y2="95"/><line x1="40" y1="180" x2="640" y2="180"/></g>' +
+      '<text x="0" y="14">' + max + '</text><text x="0" y="99">' + (max / 2) + '</text><text x="0" y="184">0</text>' +
+      '<text x="40" y="200">' + (span ? "-" + span + " min" : "collecting data") + '</text><text x="612" y="200">now</text>' +
+      (hist.length > 1 ? '<polyline fill="none" stroke="#60A5FA" stroke-width="2" points="' + pts("i") + '"/>' +
+                         '<polyline fill="none" stroke="#2DD4BF" stroke-width="3" points="' + pts("w") + '"/>' : "");
+  }
+
+  function renderMaint(m) {
+    var jobs = (m && m.jobs) || [];
+    $("mjobs").innerHTML = jobs.length ? jobs.slice(0, 6).map(function (j) {
+      var col = j.state === "failed" ? "var(--red)" : j.state === "done" ? "var(--teal)" : "var(--amber)";
+      return '<div class="alert"><span class="badge" style="color:' + col + '">' + esc(j.state) + "</span><span><strong>" +
+        esc(j.action) + " " + esc(j.barcode) + "</strong> " + esc(j.message || "") + "</span></div>";
+    }).join("") : "None.";
+  }
+
+  function tick() {
+    getJSON("maint").then(renderMaint).catch(function () {});
+    Promise.all([getJSON("status"), getJSON("tapes")]).then(function (r) {
+      var s = r[0], t = r[1];
+      renderStatus(s); renderTapes(t, s); renderAlerts(s, t); sample(s, t);
+      $("updated").textContent = new Date().toLocaleTimeString();
+      $("conn").textContent = "connected"; $("conn").style.color = "var(--teal)";
+    }).catch(function (e) {
+      $("conn").textContent = "gateway not reachable (" + e.message + ")"; $("conn").style.color = "var(--amber)";
+    });
+  }
+
+  // ---------------------------------------------------------------- files view
+  var fState = { bucket: "", prefix: "", after: null, loaded: false };
+  function showView(v) {
+    document.querySelectorAll(".tabs button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-view") === v)); });
+    $("view-overview").style.display = v === "overview" ? "flex" : "none";
+    $("view-files").hidden = v !== "files";
+    $("view-maint").hidden = v !== "maint";
+    clearTimeout(mTimer);
+    if (v === "maint") loadMaint();
+    if (v === "files") loadJobs().then(function () { if (!fState.loaded) loadBuckets(); });
+  }
+  document.querySelectorAll(".tabs button").forEach(function (b) {
+    b.addEventListener("click", function () { showView(b.getAttribute("data-view")); });
+  });
+  function loadBuckets() {
+    getJSON("buckets").then(function (r) {
+      fState.loaded = true;
+      var sel = $("f-bucket");
+      sel.innerHTML = r.buckets.map(function (b) { return '<option>' + esc(b) + '</option>'; }).join("");
+      if (!r.buckets.length) { $("f-rows").innerHTML = '<tr><td colspan="5" class="muted">No buckets yet.</td></tr>'; return; }
+      if (fState.bucket && r.buckets.indexOf(fState.bucket) >= 0) sel.value = fState.bucket;
+      fState.bucket = sel.value; openPrefix(fState.prefix || "");
+    }).catch(function (e) { $("f-info").textContent = "Error: " + e.message; });
+  }
+  function openPrefix(p) {
+    fState.prefix = p; fState.after = null; $("f-filter").value = "";
+    $("f-rows").innerHTML = ""; $("r-confirm").hidden = true; renderCrumbs(); loadPage(false);
+    $("r-folder").hidden = !rAllowed;
+  }
+  function renderCrumbs() {
+    var parts = fState.prefix.split("/").filter(function (x) { return x; });
+    var html = '<button type="button" class="linkbtn" data-p="">' + esc(fState.bucket) + '</button>';
+    var acc = "";
+    parts.forEach(function (part) {
+      acc += part + "/";
+      html += '<span class="muted">/</span><button type="button" class="linkbtn" data-p="' + esc(acc) + '">' + esc(part) + '</button>';
+    });
+    $("f-crumbs").innerHTML = html;
+    $("f-crumbs").querySelectorAll("button").forEach(function (b) {
+      b.addEventListener("click", function () { openPrefix(b.getAttribute("data-p")); });
+    });
+  }
+  function loc(f, want) {
+    var tapes = f.tapes.map(function (b, i) {
+      var n = f.copy_sets ? f.copy_sets[i] : null;
+      return esc(b) + (n ? ' <span class="cpy" style="color:' + copyCol(n) + ';padding:0 6px">' + n + "</span>" : "");
+    }).join(", ");
+    if (f.in_cache && f.tapes.length) return '<span class="chip s-write">cache + tape</span> ' + tapes + (f.tapes.length < want ? ' <span style="color:var(--amber)">(' + f.tapes.length + "/" + want + ' copies)</span>' : "");
+    if (f.tapes.length) return '<span class="chip s-busy">tape only</span> ' + tapes + (f.tapes.length < want ? ' <span style="color:var(--amber)">(' + f.tapes.length + "/" + want + ' copies)</span>' : "");
+    if (f.in_cache) return '<span class="chip s-idle">cache only</span> <span class="muted">waiting for tape</span>';
+    return '<span style="color:var(--red)">missing (no cache, no tape copy)</span>';
+  }
+  function loadPage(more) {
+    var filter = $("f-filter").value;
+    var prefix = fState.prefix + filter;
+    var url = "browse?bucket=" + encodeURIComponent(fState.bucket) + "&prefix=" + encodeURIComponent(prefix) + "&limit=200" +
+              (more && fState.after ? "&after=" + encodeURIComponent(fState.after) : "");
+    $("f-info").textContent = "loading ...";
+    getJSON(url).then(function (r) {
+      var html = r.dirs.map(function (d) {
+        var name = d.slice(fState.prefix.length);
+        return '<tr><td><button type="button" class="linkbtn" data-p="' + esc(d) + '">' + esc(name) + '</button></td><td></td><td></td><td class="muted">folder</td><td></td></tr>';
+      }).join("") + r.files.map(function (f) {
+        var name = f.key.slice(fState.prefix.length);
+        return '<tr><td title="' + esc(f.key) + '">' + esc(name) + '</td><td style="text-align:right">' + size(f.size) +
+               '</td><td>' + new Date(f.mtime * 1000).toLocaleString() + '</td><td>' + loc(f, r.copies_wanted) + '</td><td>' +
+               (rAllowed && !f.in_cache && f.tapes.length ? '<button type="button" class="btn btn-sm" data-r="' + esc(f.key) + '">Restore</button>' : '') + '</td></tr>';
+      }).join("");
+      if (more) $("f-rows").insertAdjacentHTML("beforeend", html); else $("f-rows").innerHTML = html || '<tr><td colspan="5" class="muted">Empty.</td></tr>';
+      $("f-rows").querySelectorAll("button[data-p]").forEach(function (b) {
+        if (!b._bound) { b._bound = true; b.addEventListener("click", function () { openPrefix(b.getAttribute("data-p")); }); }
+      });
+      $("f-rows").querySelectorAll("button[data-r]").forEach(function (b) {
+        if (!b._bound) { b._bound = true; b.addEventListener("click", function () { askRestore(b.getAttribute("data-r"), true); }); }
+      });
+      fState.after = r.next_after;
+      $("f-more").hidden = !r.truncated;
+      var n = $("f-rows").querySelectorAll("tr").length;
+      $("f-info").textContent = n + " entries shown" + (r.truncated ? ", more available" : "");
+    }).catch(function (e) { $("f-info").textContent = "Error: " + e.message; });
+  }
+  // ---------------------------------------------------------------- restores
+  var rAllowed = false, rTimer = null;
+  function postJSON(url) {
+    return fetch(url, { method: "POST", cache: "no-store", credentials: "same-origin" }).then(function (r) {
+      return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ("HTTP " + r.status)); return j; });
+    });
+  }
+  function qs(o) { return Object.keys(o).map(function (k) { return k + "=" + encodeURIComponent(o[k]); }).join("&"); }
+  function askRestore(prefix, exact) {
+    var box = $("r-confirm");
+    box.hidden = false;
+    box.innerHTML = "Checking what needs to be read from tape ...";
+    getJSON("restore?" + qs({ bucket: fState.bucket, prefix: prefix, exact: exact ? 1 : 0 })).then(function (p) {
+      var what = exact ? esc(prefix) : (esc(fState.bucket) + "/" + esc(prefix || ""));
+      if (!p.to_restore) {
+        box.innerHTML = "<strong>" + what + "</strong>: nothing to read from tape. " + num(p.already_cached) +
+          " of " + num(p.objects) + " files are already on disk" + (p.missing ? ", " + num(p.missing) + " missing" : "") +
+          '. <button type="button" class="btn btn-sm" id="r-close">Close</button>';
+        $("r-close").addEventListener("click", function () { box.hidden = true; });
+        return;
+      }
+      var tooBig = p.to_restore_bytes > p.limit_bytes;
+      box.innerHTML = "<div>Restore <strong>" + what + "</strong>: read <strong>" + num(p.to_restore) + " files (" +
+        size(p.to_restore_bytes) + ")</strong> from tape. " + num(p.already_cached) + " already on disk." +
+        (p.missing ? ' <span class="err">' + num(p.missing) + " missing.</span>" : "") + "</div>" +
+        (tooBig ? '<div class="err" style="margin-top:6px">This is more than the disk cache can hold for a restore (about ' +
+          size(p.limit_bytes) + '). The first files would be evicted again before the last ones arrive. Restore a smaller folder.</div>' : "") +
+        '<div style="display:flex;gap:8px;margin-top:10px">' +
+        (tooBig ? "" : '<button type="button" class="btn btn-primary" id="r-go">Start restore</button>') +
+        '<button type="button" class="btn" id="r-cancel">Cancel</button></div>';
+      if (!tooBig) $("r-go").addEventListener("click", function () {
+        $("r-go").disabled = true;
+        postJSON("restore?" + qs({ bucket: fState.bucket, prefix: prefix, exact: exact ? 1 : 0 })).then(function () {
+          box.innerHTML = 'Restore started. Progress is shown below. <button type="button" class="btn btn-sm" id="r-close">Close</button>';
+          $("r-close").addEventListener("click", function () { box.hidden = true; });
+          loadJobs();
+        }).catch(function (e) { box.innerHTML = '<span class="err">Could not start: ' + esc(e.message) + "</span>"; });
+      });
+      $("r-cancel").addEventListener("click", function () { box.hidden = true; });
+      $("r-confirm").scrollIntoView({ block: "nearest" });
+    }).catch(function (e) { box.innerHTML = '<span class="err">' + esc(e.message) + "</span>"; });
+  }
+  function loadJobs() {
+    return getJSON("restores").then(function (r) {
+      rAllowed = r.allowed;
+      $("r-folder").hidden = !rAllowed || !fState.bucket;
+      var running = false;
+      $("r-jobs").innerHTML = r.jobs.length ? r.jobs.map(function (j) {
+        if (j.state === "scanning" || j.state === "running") running = true;
+        var pct = j.to_restore_bytes ? 100 * j.restored_bytes / j.to_restore_bytes : 100;
+        var col = j.state === "failed" ? "var(--red)" : j.state === "done" ? "var(--teal)" : "var(--amber)";
+        return '<div class="job"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px">' +
+          "<strong>" + esc(j.bucket) + "/" + esc(j.prefix) + '</strong><span style="color:' + col + ';font-weight:600">' + esc(j.state) + "</span></div>" +
+          '<div class="bar"><div style="width:' + pct.toFixed(1) + "%;background:" + col + '"></div></div>' +
+          '<div class="muted" style="margin-top:6px">' + num(j.restored) + " of " + num(j.to_restore) + " files, " +
+          size(j.restored_bytes) + " of " + size(j.to_restore_bytes) + (j.failed ? ', <span style="color:var(--red)">' + num(j.failed) + " failed</span>" : "") +
+          (j.already_cached ? ", " + num(j.already_cached) + " were already on disk" : "") +
+          (j.tapes.length ? " &middot; tapes " + esc(j.tapes.join(", ")) : "") + " &middot; started " + ago(j.created) + "</div>" +
+          (j.errors.length ? '<div style="color:#FCA5A5;margin-top:4px">' + j.errors.map(esc).join("<br>") + "</div>" : "") + "</div>";
+      }).join("") : '<div class="muted">No restores yet.</div>';
+      clearTimeout(rTimer);
+      if (running) { rTimer = setTimeout(function () { loadJobs(); if (!$("view-files").hidden) loadPage(false); }, 5000); }
+    }).catch(function () {});
+  }
+  $("r-folder").addEventListener("click", function () { askRestore(fState.prefix + $("f-filter").value, false); });
+
+
+  // ---------------------------------------------------------------- maintenance
+  var mState = { allowed: false, tapes: [], cand: {}, jobs: [], cap: 1 }, mTimer = null;
+  var ACT_LABEL = { prepare: "Prepare", calibrate: "Calibrate", verify: "Verify", repair: "Verify and repair",
+                    check: "Check (ltfsck)", retire: "Retire", reactivate: "Reactivate", recopy: "Move data off",
+                    reformat: "Reformat", "export": "Send offsite", "import": "Import" };
+  function loadMaint() {
+    clearTimeout(mTimer);
+    return Promise.all([getJSON("tapes"), getJSON("maint/offsite-candidates"), getJSON("maint"), getJSON("status")]).then(function (r) {
+      mState.tapes = r[0].tapes; mState.jobs = r[2].jobs; mState.allowed = r[2].allowed;
+      mState.cap = r[3].tape_capacity_bytes || 1;
+      mState.cand = {}; r[1].tapes.forEach(function (c) { mState.cand[c.barcode] = c; });
+      renderMaintTab();
+      if (!$("view-maint").hidden) mTimer = setTimeout(loadMaint, 5000);
+    }).catch(function (e) { $("m-jobs").textContent = "Error: " + e.message; });
+  }
+  function runningFor(bc) {
+    return mState.jobs.some(function (j) { return j.barcode === bc && (j.state === "queued" || j.state === "running"); });
+  }
+  function actionsFor(t) {
+    if (t.state === "offsite") return ["import"];
+    if (!t.in_library) return [];
+    if (t.state === "new") return ["prepare", "calibrate", "retire"];
+    if (t.state === "retired") return ["reactivate", "verify", "check"].concat(t.objects ? ["recopy"] : ["reformat"]);
+    return ["verify", "repair", "check", "export", "retire"].concat(t.objects ? ["recopy"] : []);
+  }
+  function hours(bytes) {
+    var h = bytes / 300e6 / 3600;
+    return h < 1 ? Math.max(1, Math.round(h * 60)) + " min" : h.toFixed(1) + " h";
+  }
+  function renderMaintTab() {
+    $("m-denied").hidden = mState.allowed;
+    var blanks = mState.tapes.filter(function (t) { return t.state === "new" && t.in_library && !runningFor(t.barcode); });
+    $("m-prep-all").hidden = !mState.allowed || !blanks.length;
+    $("m-prep-all").textContent = "Prepare all blank cartridges (" + blanks.length + ")";
+    $("m-rows").innerHTML = mState.tapes.map(function (t) {
+      var c = mState.cand[t.barcode], off;
+      if (t.state === "offsite") off = "offsite";
+      else if (!c) off = '<span class="muted">-</span>';
+      else if (c.recommended) off = '<span style="color:var(--teal)">recommended</span>';
+      else if (c.safe) off = "safe";
+      else off = '<span class="muted">no: ' + num(c.sole_onsite_objects) + " sole copies</span>";
+      var f = Math.min(100, 100 * t.written_bytes / mState.cap);
+      var busy = runningFor(t.barcode);
+      var acts = !mState.allowed ? "" : busy ? '<span class="warn">job running</span>' :
+        '<div class="acts">' + actionsFor(t).map(function (a) {
+          return '<button type="button" class="btn btn-sm" data-ma="' + a + '" data-mb="' + esc(t.barcode) + '">' + ACT_LABEL[a] + "</button>";
+        }).join("") + "</div>";
+      var ver = t.verified ? new Date(t.verified * 1000).toLocaleDateString() + " " +
+        (t.verify_result && t.verify_result.indexOf("bad") >= 0 ? '<span style="color:var(--red)">' + esc(t.verify_result) + "</span>" : '<span class="muted">ok</span>') :
+        '<span class="muted">never</span>';
+      return "<tr><td><strong>" + esc(t.barcode) + "</strong></td><td>" + copyPill(t.copy_set) + "</td><td>" + esc(t.state) + "</td>" +
+        '<td><span class="fill"><div style="width:' + f.toFixed(1) + "%;background:" + (COLORS[t.state] || "var(--grey)") + '"></div></span> ' + size(t.written_bytes) +
+        '</td><td style="text-align:right">' + num(t.objects) + "</td><td>" + ver + "</td><td>" + off + "</td><td>" +
+        (t.state === "offsite" ? esc(t.location || "?") : t.in_drive ? "in a drive" : t.in_library ? "in library" : '<span class="warn">not in library</span>') +
+        "</td><td>" + acts + "</td></tr>";
+    }).join("") || '<tr><td colspan="9" class="muted">No cartridges registered. Add them with tapegw tapes add.</td></tr>';
+    $("m-rows").querySelectorAll("button[data-ma]").forEach(function (b) {
+      b.addEventListener("click", function () { askMaint(b.getAttribute("data-ma"), b.getAttribute("data-mb")); });
+    });
+    $("m-jobs").innerHTML = mState.jobs.length ? mState.jobs.slice(0, 20).map(function (j) {
+      var p = j.progress || {}, total = p.objects || 0, done = ("checked" in p) ? p.checked : ("moved" in p) ? p.moved : null;
+      var col = j.state === "failed" ? "var(--red)" : j.state === "done" ? "var(--teal)" : "var(--amber)";
+      var pct = j.state === "done" ? 100 : (done !== null && total ? 100 * done / total : (j.state === "running" ? 5 : 0));
+      return '<div class="job"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px"><strong>' +
+        esc(ACT_LABEL[j.action === "verify" && j.opts && j.opts.repair ? "repair" : j.action] || j.action) + " " + esc(j.barcode) +
+        '</strong><span style="color:' + col + ';font-weight:600">' + esc(j.state) + "</span></div>" +
+        '<div class="bar"><div style="width:' + pct.toFixed(1) + "%;background:" + col + '"></div></div>' +
+        '<div class="muted" style="margin-top:6px">' + esc(j.message || "") + (done !== null ? " &middot; " + num(done) + " of " + num(total) + " objects" : "") +
+        " &middot; started " + ago(j.started || j.created) + "</div>" +
+        (j.errors && j.errors.length ? '<div style="color:#FCA5A5;margin-top:4px">' + j.errors.map(esc).join("<br>") +
+          (j.error_count > j.errors.length ? "<br>... " + (j.error_count - j.errors.length) + " more" : "") + "</div>" : "") + "</div>";
+    }).join("") : "No jobs yet.";
+  }
+  function askMaint(action, bc) {
+    var t = mState.tapes.filter(function (x) { return x.barcode === bc; })[0] || {};
+    var c = mState.cand[bc] || {};
+    var box = $("m-confirm"), extra = "", text = "", danger = false;
+    if (action === "prepare") text = "Load " + bc + ", wait while the drive calibrates it (new LTO-9 media: up to about 2 hours), then format it with LTFS. Only for blank cartridges.";
+    else if (action === "calibrate") text = "Load " + bc + " and wait until the drive is ready. No format.";
+    else if (action === "verify") text = "Read all " + num(t.objects) + " objects on " + bc + " (" + size(t.written_bytes) + ") and compare sizes and checksums. Uses one drive for about " + hours(t.written_bytes) + ".";
+    else if (action === "repair") text = "Like Verify, and every damaged object is copied again from its other cartridge. About " + hours(t.written_bytes) + " on one drive.";
+    else if (action === "check") text = "Run ltfsck on " + bc + ": checks the LTFS index and repairs it after a crash or power loss.";
+    else if (action === "retire") text = "Stop writing to " + bc + ". Its data is still read when needed.";
+    else if (action === "reactivate") text = "Use " + bc + " for writing again.";
+    else if (action === "recopy") text = "Move all " + num(t.objects) + " objects (" + size(t.written_bytes - t.dead_bytes) + ") off " + bc + ": each is read into the disk cache and written to another cartridge. " + bc + " is retired first and is empty afterwards, ready to reformat.";
+    else if (action === "reformat") {
+      danger = true;
+      text = "Erase " + bc + " and use it again from empty. It holds no objects any more; this frees its " + size(t.dead_bytes) + " of dead space.";
+      extra = '<div style="margin-top:8px"><label>Type the barcode to confirm <input type="text" id="m-typed" autocomplete="off"></label></div>';
+    } else if (action === "export") {
+      text = "Send " + bc + " offsite. It moves to a free I/E slot if the partition has one; otherwise remove it with the library's Export function.";
+      extra = '<div style="margin-top:8px"><label>Stored at <input type="text" id="m-loc" placeholder="e.g. Vault building B"></label></div>' +
+        (c.safe ? '<div class="muted" style="margin-top:6px">Every object on it keeps a copy in the library.</div>' :
+          '<div class="warn" style="margin-top:6px">' + num(c.sole_onsite_objects) + ' object(s) on it have no other copy in the library. <label><input type="checkbox" id="m-force"> Send it anyway</label></div>');
+    } else if (action === "import") text = "Bring " + bc + " back. Put it into the I/E station first.";
+    box.hidden = false;
+    box.innerHTML = "<div><strong>" + ACT_LABEL[action] + " " + esc(bc) + "</strong></div><div style=\"margin-top:4px\">" + esc(text) + "</div>" + extra +
+      '<div style="display:flex;gap:8px;margin-top:10px"><button type="button" class="btn btn-primary" id="m-go">Start</button>' +
+      '<button type="button" class="btn" id="m-cancel">Cancel</button></div><div id="m-msg" style="margin-top:8px"></div>';
+    $("m-cancel").addEventListener("click", function () { box.hidden = true; });
+    $("m-go").addEventListener("click", function () {
+      var q = { action: action === "repair" ? "verify" : action, barcode: bc };
+      if (action === "repair") q.repair = 1;
+      if (action === "reformat") {
+        if ($("m-typed").value.trim() !== bc) { $("m-msg").innerHTML = '<span class="warn">The barcode does not match.</span>'; return; }
+        q.confirm = 1;
+      }
+      if (action === "export") {
+        q.location = $("m-loc").value.trim() || "offsite";
+        if ($("m-force") && $("m-force").checked) q.force = 1;
+        else if (!c.safe) { $("m-msg").innerHTML = '<span class="warn">Tick "Send it anyway" to continue.</span>'; return; }
+      }
+      $("m-go").disabled = true;
+      postJSON("maint?" + qs(q)).then(function (j) {
+        box.innerHTML = (j.state === "done" || j.state === "failed")
+          ? "<strong>" + esc(j.state) + ":</strong> " + esc(j.message) + ' <button type="button" class="btn btn-sm" id="m-close">Close</button>'
+          : 'Started. Progress is shown under Jobs. <button type="button" class="btn btn-sm" id="m-close">Close</button>';
+        $("m-close").addEventListener("click", function () { box.hidden = true; });
+        loadMaint();
+      }).catch(function (e) { $("m-msg").innerHTML = '<span class="warn">' + esc(e.message) + "</span>"; $("m-go").disabled = false; });
+    });
+    box.scrollIntoView({ block: "nearest" });
+  }
+  $("m-refresh").addEventListener("click", loadMaint);
+  $("m-prep-all").addEventListener("click", function () {
+    var blanks = mState.tapes.filter(function (t) { return t.state === "new" && t.in_library && !runningFor(t.barcode); });
+    var box = $("m-confirm");
+    box.hidden = false;
+    box.innerHTML = "<strong>Prepare " + blanks.length + " blank cartridges</strong><div style=\"margin-top:4px\">Each is loaded, calibrated (new LTO-9 media: up to about 2 hours each) and formatted, one after the other: " +
+      esc(blanks.map(function (t) { return t.barcode; }).join(", ")) + '.</div><div style="display:flex;gap:8px;margin-top:10px"><button type="button" class="btn btn-primary" id="m-go">Start</button><button type="button" class="btn" id="m-cancel">Cancel</button></div><div id="m-msg"></div>';
+    $("m-cancel").addEventListener("click", function () { box.hidden = true; });
+    $("m-go").addEventListener("click", function () {
+      $("m-go").disabled = true;
+      var errs = [];
+      blanks.reduce(function (p, t) {
+        return p.then(function () { return postJSON("maint?" + qs({ action: "prepare", barcode: t.barcode })).catch(function (e) { errs.push(t.barcode + ": " + e.message); }); });
+      }, Promise.resolve()).then(function () {
+        box.innerHTML = (errs.length ? '<span class="warn">' + esc(errs.join("; ")) + "</span> " : "Queued. ") +
+          '<button type="button" class="btn btn-sm" id="m-close">Close</button>';
+        $("m-close").addEventListener("click", function () { box.hidden = true; });
+        loadMaint();
+      });
+    });
+  });
+
+  $("f-bucket").addEventListener("change", function () { fState.bucket = $("f-bucket").value; openPrefix(""); });
+  $("f-more").addEventListener("click", function () { loadPage(true); });
+  $("f-refresh").addEventListener("click", function () { fState.after = null; loadPage(false); });
+  var fTimer = null;
+  $("f-filter").addEventListener("input", function () {
+    clearTimeout(fTimer); fTimer = setTimeout(function () { fState.after = null; loadPage(false); }, 300);
+  });
+
+  document.querySelectorAll("th button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var k = b.getAttribute("data-k");
+      sortDir = sortKey === k ? -sortDir : 1; sortKey = k; renderTable();
+    });
+  });
+  tick();
+  setInterval(tick, REFRESH);
+})();
+</script>
+</body>
+</html>

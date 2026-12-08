@@ -1,0 +1,6 @@
+versitygw  commit 5c08868c6f07264167017e69de05bedfdf784ac6 (github.com/versity/versitygw, Apache-2.0)
+plugin     versitygw-plugin/*.go from this package
+toolchain  go1.26.0 linux/amd64, CGO_ENABLED=1
+flags      -tags noasm -trimpath  (binary: ./cmd/versitygw; plugin: -buildmode=plugin)
+needs      glibc 2.34 or newer (Rocky Linux 9: 2.34)
+rebuild    deploy/build_versitygw.sh builds the same pair from source (any distro)

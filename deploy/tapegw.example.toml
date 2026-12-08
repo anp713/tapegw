@@ -1,0 +1,130 @@
+# tapegw example configuration: Quantum Scalar i6000, 3x IBM LTO-7 Fibre Channel drives,
+# IBM Spectrum Archive Single Drive Edition (or the open-source LTFS) as the LTFS layer.
+# Sizes accept plain bytes or strings like "100GiB", "6TB".
+
+# ---- S3 front end ----------------------------------------------------------------
+# S3 server: "builtin" (tapegw's own) or "versitygw" (versitygw + tapegw plugin, see
+# versitygw-plugin/README.md). With "versitygw", tapegw opens only backend_socket.
+s3_frontend = "builtin"
+backend_socket = "/run/tapegw/backend.sock"
+# Installed with install.sh, tapegw starts versitygw itself (one service). Leave versitygw_bin empty if
+# versitygw runs as its own service instead.
+#versitygw_bin = "/opt/tapegw/libexec/versitygw"
+#versitygw_plugin = "/opt/tapegw/libexec/tapegw.so"
+#versitygw_request_log = false      # true: one log line per S3 request
+listen        = "0.0.0.0:8333"       # put TLS in front (haproxy/nginx), or set tls_cert/tls_key
+admin_listen  = "127.0.0.1:8334"     # unauthenticated admin API: keep it on loopback
+# Monitoring page (read-only: no flush, no tapes add). Open http://<host>:8335/ in a browser.
+# The same page is also on the admin port: http://127.0.0.1:8334/ (e.g. via ssh -L 8334:localhost:8334).
+# ui_listen   = "0.0.0.0:8335"
+# ui_user     = "monitor"              # optional HTTP basic auth; set both or neither
+# ui_password = "CHANGE-ME"
+# ui_allow_restore = true              # show the "Restore from tape" buttons on this port (admin port always has them)
+# ui_allow_maintenance = true          # Maintenance tab actions (verify, offsite, reformat...) on this port
+access_key    = "CHANGE-ME-ACCESS"   # empty access_key/secret_key disables auth (dev only!)
+secret_key    = "CHANGE-ME-SECRET-AT-LEAST-32-CHARS"
+region        = "us-east-1"
+# base_domain = "s3.example.com"     # enable virtual-hosted style: <bucket>.s3.example.com
+# tls_cert = "/etc/tapegw/tls.crt"
+# tls_key  = "/etc/tapegw/tls.key"
+max_object_bytes = "2TiB"            # objects never span tapes; a LTO-7 cartridge holds 6 TB native
+
+# ---- disk cache + catalog ---------------------------------------------------------
+# The cache must be FAST and BIG: it absorbs uploads at network speed and feeds the drives. LTO-7 streams
+# up to 300 MB/s native per drive, so two parallel writers want roughly 600 MB/s of sequential reads from
+# the cache while uploads are still arriving. Put it on NVMe/RAID, not on the OS disk.
+# Catalog: SQLite file (default <state_dir>/catalog.sqlite) or PostgreSQL. For hundreds of
+# millions of objects use PostgreSQL (dnf install python3.11-psycopg2), and move an existing
+# catalog with "tapegw catalog migrate --to <url>" while tapegw is stopped.
+#catalog_url = "postgresql://root@/tapegw?host=/run/postgresql"
+state_dir        = "/var/lib/tapegw"           # catalog.sqlite lives here: BACK IT UP
+cache_dir        = "/srv/tapegw-cache"
+cache_max_bytes  = "20TB"
+cache_high_pct   = 90
+cache_low_pct    = 75
+min_residency_s  = 3600                        # recalled/just-written data is kept at least this long
+
+# ---- writing to tape --------------------------------------------------------------
+copies           = 2                           # 2 = every object on two DIFFERENT cartridges
+batch_min_bytes  = "1TB"                       # each batch = one cartridge mount; make it worthwhile
+batch_max_age_s  = 21600                       # ... but never hold data on disk-only longer than 6 h
+batch_max_bytes  = "5TB"
+max_writers      = 0                           # parallel writers; 0 = drives - 1 = 2 here, leaving 1 drive for recalls
+copy_mode        = "parallel"                  # write both copies at once on two drives (cache read once); "sequential" = one after the other
+tape_capacity_bytes       = "6TB"              # LTO-7 native
+tape_reserve_bytes        = "10GiB"
+tape_full_threshold_bytes = "100GiB"
+auto_format      = false                       # true: blank tapes added with `tapes add` get mkltfs on first use
+
+# ---- reading from tape ------------------------------------------------------------
+recall_timeout_s = 3600                        # how long a GET blocks waiting for tape before 503 SlowDown
+idle_unmount_s   = 300
+barcode_regex    = "^[A-Z0-9]{6}L7$"           # LTO-7 media labels, e.g. 000123L7
+
+# ---- tape library ------------------------------------------------------------------
+changer_driver = "mtx"                         # mtx | script
+changer_device = "/dev/tape/by-id/scsi-CHANGER-SERIAL"   # or /dev/sgN of the i6000 (logical library) changer
+# mtx_cmd = "/usr/sbin/mtx"
+#
+# Quantum's own tooling: set changer_driver = "script" and point at an executable implementing
+#   <script> inventory | load <barcode> <drive> | unload <drive> [<slot>]
+# (see the docstring at the top of tapegw/drivers.py for the JSON it must print).
+# changer_driver = "script"
+# changer_script = "/usr/local/bin/i6000-changer"
+
+# ---- LTFS ----------------------------------------------------------------------------
+# Placeholders: {devname} {mountpoint} {barcode} {serial} (first 6 chars of the barcode) {index}.
+#
+# IBM Spectrum Archive SDE installs under /opt/ibm/ltfssde/bin/. It talks to the drives through the
+# Linux sg driver (`-o devname=/dev/sgN`); no separate IBM tape driver is needed for current releases.
+# For the open-source LTFS (github.com/LinearTapeFileSystem/ltfs) use /usr/local/bin/ltfs and mkltfs.
+# `ltfs -o device_list` prints every drive it can open with its serial number.
+#
+# -f (foreground) is a standard FUSE option (see `ltfs -a`). tapegw needs it so it can wait for the ltfs
+# process to exit after unmount: the unmount is only complete when the ltfs command has finished and
+# the cartridge must not be moved before. If your build rejects -f, drop it and set ltfs_foreground = false:
+# tapegw then polls (pgrep) until the daemonized ltfs for that mountpoint is gone.
+#
+# sync_type=unmount writes the index only at unmount. That is safe here because tapegw records a batch
+# in the catalog (and drops nothing from the cache) only after the clean unmount, and it avoids the index
+# overhead of the default time@5 / close. After a crash or power loss run `ltfsck <dev>` on the
+# cartridge before reuse; `-o release_device` clears a stuck reservation.
+#
+# -o eject + ltfs_eject_on_unmount = true: after unmount LTFS ejects the cartridge and tapegw has the
+# robot move it back to its slot, so nothing stays in a drive between jobs. Many libraries refuse to move
+# a cartridge that is still threaded in the drive, so this is the safer setting; verify it in your pilot.
+ltfs_mount_cmd        = "/opt/ibm/ltfssde/bin/ltfs -f -o devname={devname} -o sync_type=unmount -o eject {mountpoint}"
+ltfs_foreground       = true
+ltfs_eject_on_unmount = true
+ltfs_umount_cmd       = "fusermount -u {mountpoint}"
+# Never add -f to mkltfs: it force-reformats a cartridge that already carries LTFS (data loss).
+# Check `mkltfs -h` for your build: -s takes exactly 6 characters.
+ltfs_format_cmd       = "/opt/ibm/ltfssde/bin/mkltfs -d {devname} -s {serial} -n {barcode}"
+mount_timeout_s       = 1800
+# ---- cartridge maintenance (tapegw tapes prepare | calibrate | verify | check | recopy | reformat | export | import)
+# ready_cmd          = "sg_turs {devname}"     # polled until the drive is ready; new LTO-9 media calibrates on first load
+# ready_timeout_s    = 10800
+# ltfs_check_cmd     = "/usr/local/bin/ltfsck {devname}"
+# ltfs_reformat_cmd  = ""                      # empty = ltfs_format_cmd with -f (only ever run on EMPTY cartridges)
+# maint_workers      = 1                       # maintenance jobs holding a drive at the same time
+
+# ---- drives ---------------------------------------------------------------------------
+# index   = "Data Transfer Element N" number in `mtx -f <changer> status`
+# devname = the SCSI device of THAT physical drive. Each FC drive must show up exactly once on the host:
+#           zone one HBA port per drive, otherwise one drive appears as several /dev/sgN devices.
+#           The open-source LTFS also accepts the drive's serial number as devname, which is stable
+#           across reboots (e.g. "9A700L0077"); check that your build and mkltfs accept it too.
+[[drive]]
+index = 0
+devname = "/dev/sg3"
+mountpoint = "/mnt/ltfs/drive0"
+
+[[drive]]
+index = 1
+devname = "/dev/sg4"
+mountpoint = "/mnt/ltfs/drive1"
+
+[[drive]]
+index = 2
+devname = "/dev/sg5"
+mountpoint = "/mnt/ltfs/drive2"

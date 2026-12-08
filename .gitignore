@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+# prebuilt binaries are shipped in the release archive, not in git (versitygw alone is over 100 MB)
+vendor/versitygw
+vendor/tapegw.so
+dist/
