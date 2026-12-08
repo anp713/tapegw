@@ -1,4 +1,4 @@
-# tapegw S3 gateway to LTFS tape
+# tapegw a S3 gateway to LTFS tape
 
 An S3 gateway in front of an LTO tape library. S3 clients (archive managers such as Starfish Storage,
 rclone, the AWS CLI, backup software) write objects over S3; tapegw keeps them in a disk cache and writes
