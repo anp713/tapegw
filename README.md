@@ -71,6 +71,23 @@ TAPEGW_TEST_PG="postgresql://postgres@/postgres?host=/tmp" python3 -m pytest -q 
 VGW_BIN=vendor/versitygw VGW_PLUGIN=vendor/tapegw.so python3 -m pytest -q tests/        # also versitygw
 ```
 
+## Related projects
+
+As of December 2026 there is, to our knowledge, no other open-source project that combines an S3 endpoint,
+LTFS cartridges and robot control in one small package. Related work:
+
+| Project | License | S3 | Tape | Difference to tapegw |
+|---|---|---|---|---|
+| [Phobos](https://github.com/cea-hpc/phobos) (CEA) | LGPL-2.1 | separate front end [Deimos](https://git.ichec.ie/performance/storage/deimos) (ICHEC, MIT) | LTFS, SCSI libraries | the closest relative; built for HPC (distributed, Lustre HSM backend), more parts to set up |
+| [CERN Tape Archive (CTA)](https://gitlab.cern.ch/cta/CTA) | GPL-3.0 | proof of concept only ([FOSDEM 2026](https://fosdem.org/2026/schedule/event/implementing_s3-fronted_cold_storage_at_cern)) | own format | exabyte scale behind EOS or dCache; far too large for a single library |
+| [versitygw](https://github.com/versity/versitygw) | Apache-2.0 | yes | none by itself | the S3 server tapegw uses; Versity's tape manager ScoutAM is commercial |
+| NooBaa or MinIO with IBM Storage Scale | open source S3 server | yes | IBM Storage Archive | tape tier is commercial IBM software |
+| [YATM](https://github.com/samuelncui/yatm) | open source | no | LTFS | tape manager for files, no S3 |
+| [FOSSILSAFE](https://github.com/NotARaptor/FOSSILSAFE) | AGPL-3.0 | no | LTFS | tape backup appliance, alpha |
+
+Commercial S3-to-tape products include PoINT Archival Gateway, Spectra Logic BlackPearl, Fujifilm Object
+Archive (with the open OTFormat tape format), XenData and QStar.
+
 ## License
 
 Apache License 2.0, see [LICENSE](LICENSE). The release archive also contains an unmodified build of
