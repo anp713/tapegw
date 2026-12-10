@@ -7,6 +7,7 @@ Download the release archive (`tapegw-<version>.tar.gz`, with the prebuilt versi
 1. [What tapegw does](#what-tapegw-does)
    - [Components](#components)
    - [How data moves](#how-data-moves)
+   - [Reading data that is only on tape](#reading-data-that-is-only-on-tape)
    - [Operating tapegw](#operating-tapegw)
    - [Screenshots (demo)](#screenshots-demo)
    - [Why S3 and not NFS or SMB](#why-s3-and-not-nfs-or-smb)
@@ -103,6 +104,23 @@ The whole gateway is one tar archive with an installer (`install.sh`, for any Li
 - **Restore ahead.** A whole folder can be read back into the cache before anyone needs it, from the web page or with `tapegw restore`. Afterwards every file opens at disk speed. S3 clients can do the same for single objects with the standard S3 RestoreObject request, for example `aws s3api restore-object --bucket starfish --key <key> --restore-request Days=1`; tapegw then fetches the object from tape in the background, and the later download runs at disk speed.
 - **Restore with Starfish Storage.** Users restore archived files in Starfish Storage as usual (`sf restore`, see `sf restore --help` for speed and delay settings). Starfish Storage reads the tarball from tapegw with normal S3 downloads: if the tarball is still in the disk cache, the restore runs at disk speed; if it is only on tape, each download waits until tapegw has read it from tape (minutes), which the long S3 timeout covers. tapegw reports every object as standard storage, so Starfish Storage does not run its own "rehydrate first" step as it does for Amazon Glacier. For many files, run `tapegw restore` on the folder first, then start the restore in Starfish Storage.
 - **Cache.** Above 90 % full, tapegw deletes the least recently used files that already have both tape copies, down to 75 %.
+
+### Reading data that is only on tape
+
+When an S3 client asks for an object that is only on tape, tapegw fetches it by itself; no administrator has to do anything. The client sends a normal GET, the same as for data in the disk cache.
+
+1. **The GET arrives** for an object that is no longer in the disk cache.
+2. **tapegw queues a recall** for the cartridge that holds the object. Requests for the same cartridge are collected, so one mount serves all of them, read in tape order.
+3. **The robot loads the cartridge** into a free drive, LTFS mounts it, and tapegw copies the object into the disk cache. If the first copy is damaged or its cartridge cannot be used, tapegw takes the second copy.
+4. **The client receives the data** in the same request, which simply takes a few minutes. The object then stays in the cache for a while, so the next read is fast.
+
+Edge cases:
+
+- **Waiting more than 1 hour** (`recall_timeout_s = 3600`), for example when both drives are busy: the client gets "503 SlowDown". The recall keeps running in the background, and a retry a little later finds the object in the cache. That is why S3 clients need long timeouts and retries (see [Other S3 clients](#other-s3-clients)).
+- **Both copies offsite:** the request fails with an error that names the cartridges and their location. Import one of them first.
+- **Disk cache full of data not yet on tape:** "503 SlowDown" until space is freed. That is rare.
+
+For many files at once, each file waits for its own cartridge mount. For whole folders, `tapegw restore` (or "Restore this folder from tape" on the web page) fetches everything in one go beforehand.
 
 ### Operating tapegw
 
