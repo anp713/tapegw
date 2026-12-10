@@ -5,3 +5,4 @@ __pycache__/
 vendor/versitygw
 vendor/tapegw.so
 dist/
+*.whl

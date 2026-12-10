@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fix: a cartridge's copy set is now recorded before its copies appear in the catalog. Before, a planner or reader could briefly see a fresh copy on a cartridge with no set (failing test in CI).
+- CI: actions/checkout and actions/setup-python updated to v6 (Node 24).
+
+## Unreleased
+
 * `deploy/ltfs_build.sh` (was `ltfs_build_rocky9.sh`, old name kept): also Debian/Ubuntu (apt-get) and SUSE (zypper), `LTFS_REF` for a given version.
 * `deploy/build_versitygw.sh`: `OUT=<dir>` writes the pair with `SHA256SUMS` and `BUILD-INFO`, for own release archives.
 * Docs: "Building from source" in README and guide.

@@ -286,12 +286,12 @@ class Migrator(threading.Thread):
         lease.release()
 
         if results:
-            n = self.catalog.add_copies(results)
-            self.catalog.tape_wrote(barcode, written, seq)
             with self.lock:
                 ws = self.want_set.get(barcode)
-            if ws is not None:
+            if ws is not None:                       # record the set before the copies become visible
                 self.catalog.set_copy_set(barcode, ws)
+            n = self.catalog.add_copies(results)
+            self.catalog.tape_wrote(barcode, written, seq)
             if tape["state"] == "new":
                 self.catalog.promote_new_tape(barcode)
             log.info("wrote %d objects (%d bytes) to %s in %.1fs (%.0f MB/s)", n, written, barcode,
@@ -426,10 +426,10 @@ class Migrator(threading.Thread):
             self._cooldown(sk.barcode)
             return 0
         if sk.results:
+            if sk.copy_set is not None:              # record the set before the copies become visible
+                self.catalog.set_copy_set(sk.barcode, sk.copy_set)
             n = self.catalog.add_copies(sk.results)
             self.catalog.tape_wrote(sk.barcode, sk.written, sk.seq)
-            if sk.copy_set is not None:
-                self.catalog.set_copy_set(sk.barcode, sk.copy_set)
             if sk.tape["state"] == "new":
                 self.catalog.promote_new_tape(sk.barcode)
             el = max(time.time() - sk.t0, 1e-6)
