@@ -8,6 +8,7 @@ Download the release archive (`tapegw-<version>.tar.gz`, with the prebuilt versi
    - [Components](#components)
    - [How data moves](#how-data-moves)
    - [Reading data that is only on tape](#reading-data-that-is-only-on-tape)
+     - [Many files at once: recall batching](#many-files-at-once-recall-batching)
    - [Operating tapegw](#operating-tapegw)
    - [Screenshots (demo)](#screenshots-demo)
    - [Why S3 and not NFS or SMB](#why-s3-and-not-nfs-or-smb)
@@ -102,7 +103,7 @@ The whole gateway is one tar archive with an installer (`install.sh`, for any Li
 - **To tape.** When 1 TB is waiting, or the oldest object has waited 6 hours, tapegw starts a batch. It mounts two cartridges at once and streams each object to both, reading the cache only once. LTFS writes each cartridge's index when it is unmounted. Every batch also writes a manifest (bucket, key, size, checksum, path) onto both cartridges.
 - **Read.** An object still in the disk cache is served at disk speed. An object only on tape is read back on demand: the S3 GET waits while the robot loads a cartridge, typically 1 to 3 minutes. Requests for the same cartridge share one mount and are read in tape order.
 - **Restore ahead.** A whole folder can be read back into the cache before anyone needs it, from the web page or with `tapegw restore`. Afterwards every file opens at disk speed. S3 clients can do the same for single objects with the standard S3 RestoreObject request, for example `aws s3api restore-object --bucket starfish --key <key> --restore-request Days=1`; tapegw then fetches the object from tape in the background, and the later download runs at disk speed.
-- **Restore with Starfish Storage.** Users restore archived files in Starfish Storage as usual (`sf restore`, see `sf restore --help` for speed and delay settings). Starfish Storage reads the tarball from tapegw with normal S3 downloads: if the tarball is still in the disk cache, the restore runs at disk speed; if it is only on tape, each download waits until tapegw has read it from tape (minutes), which the long S3 timeout covers. tapegw reports every object as standard storage, so Starfish Storage does not run its own "rehydrate first" step as it does for Amazon Glacier. For many files, run `tapegw restore` on the folder first, then start the restore in Starfish Storage.
+- **Restore with Starfish Storage.** Users restore archived files in Starfish Storage as usual (`sf restore`, see `sf restore --help` for speed and delay settings). Starfish Storage reads the tarball from tapegw with normal S3 downloads: if the tarball is still in the disk cache, the restore runs at disk speed; if it is only on tape, each download waits until tapegw has read it from tape (minutes), which the long S3 timeout covers. tapegw reports every object as standard storage, so Starfish Storage does not run its own "rehydrate first" step as it does for Amazon Glacier. When Starfish Storage asks for many tarballs or files, tapegw collects the requests and reads each cartridge once ([recall batching](#many-files-at-once-recall-batching)); for a known folder, `tapegw restore` beforehand is still the fastest.
 - **Cache.** Above 90 % full, tapegw deletes the least recently used files that already have both tape copies, down to 75 %.
 
 ### Reading data that is only on tape
@@ -110,7 +111,7 @@ The whole gateway is one tar archive with an installer (`install.sh`, for any Li
 When an S3 client asks for an object that is only on tape, tapegw fetches it by itself; no administrator has to do anything. The client sends a normal GET, the same as for data in the disk cache.
 
 1. **The GET arrives** for an object that is no longer in the disk cache.
-2. **tapegw queues a recall** for the cartridge that holds the object. Requests for the same cartridge are collected, so one mount serves all of them, read in tape order.
+2. **tapegw queues a recall** and collects requests in one batch before it mounts a cartridge (see [Many files at once: recall batching](#many-files-at-once-recall-batching)).
 3. **The robot loads the cartridge** into a free drive, LTFS mounts it, and tapegw copies the object into the disk cache. If the first copy is damaged or its cartridge cannot be used, tapegw takes the second copy.
 4. **The client receives the data** in the same request, which simply takes a few minutes. The object then stays in the cache for a while, so the next read is fast.
 
@@ -120,7 +121,20 @@ Edge cases:
 - **Both copies offsite:** the request fails with an error that names the cartridges and their location. Import one of them first.
 - **Disk cache full of data not yet on tape:** "503 SlowDown" until space is freed. That is rare.
 
-For many files at once, each file waits for its own cartridge mount. For whole folders, `tapegw restore` (or "Restore this folder from tape" on the web page) fetches everything in one go beforehand.
+#### Many files at once: recall batching
+
+When Starfish Storage restores a folder, a set of files or an archive, it sends many GETs, either several at a time or one after another. tapegw turns them into as few cartridge mounts as possible:
+
+- **Gather window.** tapegw does not mount a cartridge for the first request right away. It waits until no new request has come for 3 seconds (`recall_quiet_s`), and at most 15 seconds (`recall_gather_s`). A burst of GETs ends up in one batch. A cartridge that is already in a drive is read at once.
+- **One cartridge instead of two.** Every object is on two cartridges (copy 1 and copy 2). tapegw mounts the cartridge that holds the most of the requested objects and moves the other requests onto it.
+- **Tape order.** A mounted cartridge is read front to back in the order the files were written, files a client is waiting for first. New requests for this cartridge join the running batch.
+- **Read-ahead for one file after another.** A GET of a file that is only on tape also reads the rest of its folder, with subfolders, from the same cartridge into the disk cache (`recall_readahead = true`). When Starfish asks for the next file, it is usually on disk already. Read-ahead takes at most 100 GiB per file asked for (`recall_readahead_max_bytes`, and at most a quarter of the cache). It stops as soon as a client waits for another cartridge and no drive is free. Files read ahead stay in the cache for at least `min_residency_s` (1 hour) and are then evicted like any other file.
+
+> **What this means for Starfish Storage.** A Starfish restore needs no extra step: tapegw batches it by itself. With tar archives, each GET is a whole tarball (see [Archiving with Starfish Storage](#archiving-with-starfish-storage)), so a folder restore means a few large reads. With archives of single files, read-ahead brings the folder in with the first file.
+
+`tapegw status`, `tapegw top` and the web page show the requests clients are waiting for and, separately, the files being read ahead. The log has one line per batch: `recalled 412 objects (380 read ahead) from 011216 in 95.2s`.
+
+For a known folder, `tapegw restore` (or "Restore this folder from tape" on the web page) is still the most direct way: it fetches the whole folder from every cartridge before the client starts reading.
 
 ### Operating tapegw
 
@@ -284,7 +298,7 @@ ss -ltnp | grep 8333                 # python3.11 = built-in, versitygw = versit
 | --- | --- |
 | Gateway server | `tapegw`, Rocky Linux 9.4, Python 3.11 |
 | Address for clients | `tapegw.example.org` (DNS name of the server) |
-| Software | tapegw 1.3.0 (tar archive, `install.sh`): tapegw, versitygw (commit 5c08868) and the plugin |
+| Software | tapegw 1.4.0 (tar archive, `install.sh`): tapegw, versitygw (commit 5c08868) and the plugin |
 | Catalog | PostgreSQL 13, database `tapegw`, owner `root`, socket `/run/postgresql` |
 | Tape software | LTFS 2.4.9.1, open source, built from source |
 | Library | Quantum Scalar i6000, firmware 841Q, own partition for tapegw |
@@ -320,7 +334,7 @@ Ten steps take a prepared server to a first object on two LTO-9 cartridges. They
 1. Check the hardware: `lsscsi -g | grep -E 'ULTRIUM-TD9|mediumx'` lists both LTO-9 drives and the changer.
 2. Install packages: on Rocky/RHEL 9 `dnf install -y python3.11 python3.11-psycopg2 mtx sg3_utils lsscsi fuse`; on other distributions `./install.sh --deps` in step 4 installs the equivalents.
 3. Build LTFS: `./ltfs_build.sh`; the last lines list the drives under "Tape Device list".
-4. Install tapegw: `tar xzf tapegw-1.3.0.tar.gz -C /root/src`, then `cd /root/src/tapegw-1.3.0 && ./install.sh`.
+4. Install tapegw: `tar xzf tapegw-1.4.0.tar.gz -C /root/src`, then `cd /root/src/tapegw-1.4.0 && ./install.sh`.
 5. Create the catalog database: `sudo -u postgres createuser root` and `sudo -u postgres createdb -O root -E UTF8 -T template0 tapegw`.
 6. Create the config: copy `/etc/tapegw/tapegw.example.toml` to `/etc/tapegw/tapegw.toml` and set the values in the configuration table (detailed guide, step 8).
 7. Start: `systemctl enable --now tapegw`; `tapegw status` shows the catalog and `S3 (versitygw) … running`.
@@ -386,14 +400,14 @@ The LTFS layer was proven on 4 December 2026 with LTO-7 (format, mount, write, e
 tapegw comes as a tar archive with an installer that works on any Linux distribution with systemd and Python 3.11 or newer. It needs no compiler and no Go: versitygw and the plugin are included prebuilt (x86\_64, glibc 2.34 or newer, as on RHEL/Rocky/Alma 9, Debian 12 and Ubuntu 22.04 and newer). On other systems `/opt/tapegw/deploy/build_versitygw.sh` builds them from source, or tapegw runs with its own S3 server.
 
 ```
-mkdir -p /root/src && tar xzf tapegw-1.3.0.tar.gz -C /root/src
-cd /root/src/tapegw-1.3.0
+mkdir -p /root/src && tar xzf tapegw-1.4.0.tar.gz -C /root/src
+cd /root/src/tapegw-1.4.0
 ./install.sh            # add --deps to install the OS packages as well
 ```
 
 `install.sh` puts the program in `/opt/tapegw`, versitygw and the plugin in `/opt/tapegw/libexec`, the command in `/usr/local/bin/tapegw`, the service in `/etc/systemd/system/tapegw.service` and the example config in `/etc/tapegw/tapegw.example.toml`. It finds the newest Python 3.11+ itself (or takes `--python PATH`), restores SELinux labels where SELinux is active, creates `/etc/tapegw/tapegw.toml` only once, and never restarts a running tapegw, because a restart unmounts the cartridges. `/opt/tapegw/uninstall.sh` removes the program again and keeps config, catalog and cache.
 
-Check: `tapegw --help` lists the commands; `cat /opt/tapegw/VERSION` shows 1.3.0. If bash still runs an older `tapegw` from another path, run `hash -r`. Moving from the earlier RPM installation: `./deploy/migrate_rpm_to_tar.sh` from the unpacked archive (stops tapegw, removes the RPM, installs, fixes the paths in `tapegw.toml`, starts tapegw).
+Check: `tapegw --help` lists the commands; `cat /opt/tapegw/VERSION` shows 1.4.0. If bash still runs an older `tapegw` from another path, run `hash -r`. Moving from the earlier RPM installation: `./deploy/migrate_rpm_to_tar.sh` from the unpacked archive (stops tapegw, removes the RPM, installs, fixes the paths in `tapegw.toml`, starts tapegw).
 
 ### 6. Catalog database
 
@@ -441,6 +455,8 @@ Start from `/etc/tapegw/tapegw.example.toml`, copy it to `/etc/tapegw/tapegw.tom
 | `cache_dir`, `cache_max_bytes` | `/data/tapegw-cache`, `"100TB"` | disk cache; the file system is shared with another backup application |
 | `copies`, `copy_mode` | `2`, `"parallel"` | two cartridges per object, written at the same time |
 | `max_writers` | `2` | both drives write one pair; a recall waits for the next free drive |
+| `recall_gather_s`, `recall_quiet_s` | `15`, `3` (defaults) | collect requests for one batch before a cartridge is mounted |
+| `recall_readahead`, `recall_readahead_max_bytes` | `true`, `"100GiB"` (defaults) | a read from tape also reads the rest of the folder on that cartridge |
 | `batch_min_bytes`, `batch_max_age_s` | `"1TB"`, `21600` | start a batch at 1 TB or after 6 hours |
 | `tape_capacity_bytes` | `"17500GB"` | set to what `mkltfs` reports on the first LTO-9 cartridge |
 | `barcode_regex` | `^[A-Z0-9]{6}$` | the library reports 6-character barcodes |
@@ -936,7 +952,7 @@ tapegw restarts versitygw by itself, waiting up to 30 seconds between attempts; 
 
 | Part | Version |
 | --- | --- |
-| tapegw | 1.3.0, tar archive with `install.sh` |
+| tapegw | 1.4.0, tar archive with `install.sh` |
 | versitygw | commit 5c08868 (4 December 2026), Go 1.26.0, built with `-tags noasm` |
 | PostgreSQL | 13.16 (Rocky 9); Python driver `python3.11-psycopg2` 2.9.3 |
 | LTFS | 2.4.9.1, open source |
@@ -967,7 +983,7 @@ The IBM `lin_tape` driver and IBM's packaged LTFS are not needed.
 
 | Part | Source | License |
 | --- | --- | --- |
-| tapegw (catalog, cache, tape writer, recall, maintenance, web page, CLI) | written for this project in Python 3.11, standard library only; source archive `tapegw-1.3.0.tar.gz`, installed in `/opt/tapegw/tapegw` | own code |
+| tapegw (catalog, cache, tape writer, recall, maintenance, web page, CLI) | written for this project in Python 3.11, standard library only; source archive `tapegw-1.4.0.tar.gz`, installed in `/opt/tapegw/tapegw` | own code |
 | tapegw's own S3 server (`s3_frontend = "builtin"`) | `tapegw/s3server.py` and `tapegw/s3auth.py` in the same archive; written for tapegw from Amazon's public [S3 API reference](https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html) and [Signature Version 4](https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-authenticating-requests.html) documentation; no code copied from other S3 projects | own code |
 | versitygw (`s3_frontend = "versitygw"`) | [github.com/versity/versitygw](https://github.com/versity/versitygw), commit 5c08868, shipped prebuilt in the archive (vendor/); licence files in `/opt/tapegw/licenses/` | Apache-2.0 |
 | tapegw plugin for versitygw | Go source in `versitygw-plugin/` of the source archive and in `/opt/tapegw/versitygw-plugin` | own code |

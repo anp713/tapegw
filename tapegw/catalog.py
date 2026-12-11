@@ -355,6 +355,19 @@ class Catalog:
         params.append(limit)
         return self._all(sql, params)
 
+    def readahead_rows(self, bucket: str, prefix: str, barcode: str, limit: int) -> List[dict]:
+        """Objects under bucket/prefix that are not in the disk cache and have a copy on this cartridge,
+        in tape order (for recall read-ahead)."""
+        sql = ("SELECT o.*, c.path AS ra_path, c.seq AS ra_seq FROM objects o JOIN copies c ON c.obj_id=o.id "
+               "WHERE o.bucket=? AND o.key>=? AND o.in_cache=0 AND c.barcode=?")
+        params: list = [bucket, prefix, barcode]
+        if prefix:
+            sql += " AND o.key<?"
+            params.append(prefix[:-1] + chr(ord(prefix[-1]) + 1))
+        sql += " ORDER BY c.seq LIMIT ?"
+        params.append(limit)
+        return self._all(sql, params)
+
     def copies_map(self, obj_ids: List[str]) -> Dict[str, List[str]]:
         out: Dict[str, List[str]] = {}
         with self.lock:

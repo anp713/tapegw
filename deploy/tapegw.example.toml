@@ -58,6 +58,10 @@ auto_format      = false                       # true: blank tapes added with `t
 
 # ---- reading from tape ------------------------------------------------------------
 recall_timeout_s = 3600                        # how long a GET blocks waiting for tape before 503 SlowDown
+recall_gather_s  = 15                          # collect requests for an unloaded cartridge up to 15 s before mounting
+recall_quiet_s   = 3                           # ... or mount as soon as no new request came for 3 s
+recall_readahead = true                        # a GET from tape also reads the rest of its folder on that cartridge
+recall_readahead_max_bytes = "100GiB"          # per read-ahead (at most a quarter of cache_max_bytes)
 idle_unmount_s   = 300
 barcode_regex    = "^[A-Z0-9]{6}L7$"           # LTO-7 media labels, e.g. 000123L7
 

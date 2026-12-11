@@ -26,6 +26,15 @@ library layer is pluggable (`mtx`, your own script, or a built-in fake for testi
   If a copy is unreadable (size/MD5 mismatch, I/O error), the next copy is tried.
   A cartridge that is not in the library fails immediately with `503` naming the barcode.
 * **HEAD / LIST** are served from the catalog and never touch tape.
+* **Recall batching**: requests for an unloaded cartridge are collected for up to `recall_gather_s` (15 s;
+  earlier once no new request came for `recall_quiet_s`, 3 s). Then the cartridge that serves the most
+  waiting requests (first or second copy) is mounted, the other requests move onto it, and it is read in
+  tape order, client-waited requests first.
+* **Read-ahead** (`recall_readahead = true`): a GET of a tape-only object also queues the rest of its folder
+  (`bucket/dir/`, with subfolders) that lies on the same cartridge, up to `recall_readahead_max_bytes`
+  (100 GiB, at most cache_max_bytes/4) and `recall_readahead_max_objects` (10000). Read-ahead is cancelled
+  when a client waits for another cartridge and every recall worker is busy. `POST ?restore` and restore
+  jobs do not trigger read-ahead.
 * `POST /bucket/key?restore` is accepted as a **prefetch hint**: it queues the recall and returns 202,
   so batch jobs can request thousands of files first and let each tape be mounted once.
 * Up to `max_writers` batches are written **in parallel**, each to its own cartridge in its own drive
@@ -327,8 +336,8 @@ dots and hyphens. The tape manifests keep the old name; the rename is recorded i
 ## Installation (any Linux distribution with systemd)
 
 ```
-tar xzf tapegw-1.3.0.tar.gz -C /root/src
-cd /root/src/tapegw-1.3.0
+tar xzf tapegw-1.4.0.tar.gz -C /root/src
+cd /root/src/tapegw-1.4.0
 ./install.sh --deps        # --deps installs OS packages with dnf, apt-get or zypper
 vi /etc/tapegw/tapegw.toml
 systemctl enable --now tapegw

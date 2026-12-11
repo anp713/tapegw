@@ -139,6 +139,7 @@ def make_gw(tmp_path):
             tape_full_threshold_bytes=64 * KiB, auto_format=True,
             batch_min_bytes=10**12, batch_max_age_s=10**6, poll_interval_s=0.1,
             cache_max_bytes=512 * MiB, min_residency_s=0, recall_timeout_s=30, idle_unmount_s=3600,
+            recall_gather_s=0.5, recall_quiet_s=0.2,
             drives=drives)
         base.update(over)
         gw = Gateway(Config(**base))

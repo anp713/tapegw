@@ -214,7 +214,7 @@ class BackendOps:
                 out = _obj_out(o, True)
                 out["path"] = p
                 return out
-            req = self.gw.recaller.request(o)
+            req = self.gw.recaller.request(o, readahead=True)
             if not req.event.wait(max(0.0, deadline - time.time())):
                 raise ApiError(503, "SlowDown", "Timed out waiting for the tape recall; it continues in the "
                                                 "background, retry shortly")

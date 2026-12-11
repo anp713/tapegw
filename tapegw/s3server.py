@@ -534,7 +534,7 @@ class S3Handler(BaseHTTPRequestHandler):
                 return f
             except FileNotFoundError:
                 pass
-            req = gw.recaller.request(obj)
+            req = gw.recaller.request(obj, readahead=True)
             if not req.event.wait(max(0.0, deadline - time.time())):
                 raise S3Error(503, "SlowDown", "Timed out waiting for the tape recall; the recall continues in the "
                               "background, retry shortly", {"Retry-After": "60"})

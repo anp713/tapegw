@@ -88,6 +88,13 @@ class Config:
 
     # --- recall -----------------------------------------------------------------
     recall_timeout_s: int = 3600              # how long a GET may block waiting for tape
+    recall_gather_s: float = 15.0             # collect requests for a cartridge that is not loaded for up to this
+                                              # long before mounting it (0: mount at once) ...
+    recall_quiet_s: float = 3.0               # ... or until no new recall request arrived for this long
+    recall_readahead: bool = True             # a GET of a tape-only object also reads the rest of its folder
+                                              # (with subfolders) from the same cartridge into the disk cache
+    recall_readahead_max_bytes: int = 100 * GiB   # per read-ahead (also at most a quarter of cache_max_bytes)
+    recall_readahead_max_objects: int = 10000
     idle_unmount_s: int = 120                 # unmount idle tapes after this
     inventory_refresh_s: int = 600
 

@@ -1,12 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 (2026-12-11)
 
-- Fix: a cartridge's copy set is now recorded before its copies appear in the catalog. Before, a planner or reader could briefly see a fresh copy on a cartridge with no set (failing test in CI).
-- CI: actions/checkout and actions/setup-python updated to v6 (Node 24).
-
-## Unreleased
-
+* Recall batching. When a client (Starfish restoring a folder, a restore job, many parallel GETs) asks
+  for many tape-only objects, tapegw collects the requests before it mounts a cartridge
+  (`recall_gather_s`, default 15 s, or until no new request came for `recall_quiet_s`, 3 s). It then mounts
+  the cartridge that serves most of them (copy 1 or copy 2) and moves the other requests onto it, and
+  reads in tape order, requests a client waits for first.
+* Recall read-ahead (`recall_readahead`, on by default). A GET of a tape-only object also reads the rest of
+  its folder (with subfolders) from the same cartridge into the disk cache, up to `recall_readahead_max_bytes`
+  (100 GiB, at most a quarter of the cache). A client that asks for one file after another then reads the
+  next files from disk. Read-ahead stops when a client waits for another cartridge and no drive is free.
+* `tapegw status`, `tapegw top` and the web page show how many files are being read ahead.
+* Fix: a cartridge's copy set is now recorded before its copies appear in the catalog. Before, a planner or reader could briefly see a fresh copy on a cartridge with no set (failing test in CI).
+* CI: actions/checkout and actions/setup-python updated to v6 (Node 24).
 * `deploy/ltfs_build.sh` (was `ltfs_build_rocky9.sh`, old name kept): also Debian/Ubuntu (apt-get) and SUSE (zypper), `LTFS_REF` for a given version.
 * `deploy/build_versitygw.sh`: `OUT=<dir>` writes the pair with `SHA256SUMS` and `BUILD-INFO`, for own release archives.
 * Docs: "Building from source" in README and guide.

@@ -1,8 +1,19 @@
 """Recall scheduler.
 
-A GET for an object that is only on tape registers a recall request. Requests are grouped
-per cartridge: one mount serves every waiting request for that tape, read in the order the
-files were written (tape position), which avoids shuttling back and forth on the tape.
+A GET for an object that is only on tape registers a recall request. Requests are batched per
+cartridge, so one mount serves every request for that tape:
+
+* Gather window: a cartridge that is not loaded is mounted only once no new recall request has
+  arrived for `recall_quiet_s`, or its oldest request has waited `recall_gather_s`. A client that
+  restores many files at once (Starfish restoring a folder, a restore job) fills one batch.
+* Fewer mounts: when a cartridge is mounted, waiting requests whose object also has a copy on it
+  move over to it, instead of mounting the cartridge with the other copy.
+* Read-ahead: a GET of a tape-only object also queues the rest of its folder (with subfolders) that
+  lies on the same cartridge (`recall_readahead`). Clients that ask for one file after another then
+  find the next files in the disk cache. Read-ahead gives way as soon as a client waits for another
+  cartridge and no drive is free.
+* Tape order: a mounted cartridge is read like an elevator, in the order the files were written,
+  requests a client is waiting for first.
 """
 from __future__ import annotations
 
@@ -11,7 +22,7 @@ import logging
 import os
 import threading
 import time
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple
 
 from .cache import Cache
 from .catalog import Catalog
@@ -30,7 +41,7 @@ class RecallError(Exception):
 
 
 class Request:
-    def __init__(self, obj: dict):
+    def __init__(self, obj: dict, speculative: bool = False):
         self.obj = obj
         self.event = threading.Event()
         self.error: Optional[RecallError] = None
@@ -39,6 +50,8 @@ class Request:
         self.barcode: Optional[str] = None
         self.path: Optional[str] = None
         self.seq = 0
+        self.alts: Dict[str, Tuple[str, int]] = {}    # usable cartridges: barcode -> (path, seq)
+        self.speculative = speculative                  # read-ahead: nobody is waiting for it (yet)
 
     def done(self, error: Optional[RecallError] = None):
         self.error = error
@@ -51,8 +64,11 @@ class Recaller:
         self.cond = threading.Condition()
         self.pending: Dict[str, List[Request]] = {}      # barcode -> requests not yet picked up
         self.inflight: Dict[str, Request] = {}           # obj id -> request
+        self.serving: Set[str] = set()                   # cartridges a worker is reading right now
+        self.last_arrival = 0.0
         self._stop = False
         self.threads: List[threading.Thread] = []
+        self.stats = {"batches": 0, "readahead_queued": 0, "readahead_used": 0, "moved": 0}
 
     def start(self):
         for i in range(max(1, len(self.library.drives))):
@@ -67,19 +83,65 @@ class Recaller:
 
     def pending_count(self) -> int:
         with self.cond:
-            return len(self.inflight)
+            return sum(1 for r in self.inflight.values() if not r.speculative)
+
+    def readahead_count(self) -> int:
+        with self.cond:
+            return sum(1 for r in self.inflight.values() if r.speculative)
 
     # -- public ----------------------------------------------------------------------------------
-    def request(self, obj: dict) -> Request:
+    def request(self, obj: dict, readahead: bool = False) -> Request:
+        """Queue a recall. readahead=True (a client GET): also queue the rest of the object's folder
+        that lies on the same cartridge."""
         with self.cond:
             existing = self.inflight.get(obj["id"])
             if existing is not None:
+                if existing.speculative:              # read-ahead got there first: now a client waits for it
+                    existing.speculative = False
+                    self.stats["readahead_used"] += 1
                 return existing
             req = Request(obj)
             self.inflight[obj["id"]] = req
+            self.last_arrival = time.time()
             self._enqueue(req)
             self.cond.notify_all()
-            return req
+        if readahead and self.cfg.recall_readahead and req.barcode and not req.event.is_set():
+            try:
+                self._readahead(req)
+            except Exception:
+                log.exception("read-ahead for %s/%s failed", obj.get("bucket"), obj.get("key"))
+        return req
+
+    def _readahead(self, req: Request):
+        key = req.obj.get("key") or ""
+        if "/" not in key:                            # no folder: nothing sensible to read ahead
+            return
+        prefix = key[:key.rfind("/") + 1]
+        barcode = req.barcode
+        budget = min(self.cfg.recall_readahead_max_bytes, self.cfg.cache_max_bytes // 4)
+        rows = self.catalog.readahead_rows(req.obj["bucket"], prefix, barcode,
+                                           self.cfg.recall_readahead_max_objects)
+        added, nbytes = 0, 0
+        with self.cond:
+            for row in rows:
+                if row["id"] in self.inflight:
+                    continue
+                if nbytes + row["size"] > budget:
+                    break
+                path, seq = row.pop("ra_path"), row.pop("ra_seq")
+                r = Request(row, speculative=True)
+                r.barcode, r.path, r.seq = barcode, path, seq
+                r.alts = {barcode: (path, seq)}
+                self.inflight[row["id"]] = r
+                self.pending.setdefault(barcode, []).append(r)
+                added += 1
+                nbytes += row["size"]
+            if added:
+                self.stats["readahead_queued"] += added
+                self.cond.notify_all()
+        if added:
+            log.info("read-ahead: %d more objects (%d bytes) under %s/%s from %s",
+                     added, nbytes, req.obj["bucket"], prefix, barcode)
 
     def _enqueue(self, req: Request):
         """Pick the copy to read: prefer a tape that is already loaded, then the one with most
@@ -103,27 +165,100 @@ class Recaller:
             self._finish(req, RecallError("ServiceUnavailable",
                                           f"no copy in the library: {', '.join(where)}; import a cartridge and retry"))
             return
-        # loaded tapes first, then non-retired ones, then the tape with most waiting requests
-        online.sort(key=lambda c: (c["barcode"] not in loaded, states[c["barcode"]].get("state") == "retired",
+        # loaded or currently read tapes first, then non-retired ones, then the tape with most waiting requests
+        online.sort(key=lambda c: (c["barcode"] not in loaded and c["barcode"] not in self.serving,
+                                   states[c["barcode"]].get("state") == "retired",
                                    -len(self.pending.get(c["barcode"], []))))
+        req.alts = {c["barcode"]: (c["path"], c["seq"]) for c in online}
         c = online[0]
         req.barcode, req.path, req.seq = c["barcode"], c["path"], c["seq"]
         self.pending.setdefault(c["barcode"], []).append(req)
 
     def _finish(self, req: Request, error: Optional[RecallError] = None):
-        self.inflight.pop(req.obj["id"], None)
+        if self.inflight.get(req.obj["id"]) is req:
+            self.inflight.pop(req.obj["id"], None)
         req.done(error)
 
+    def _cancel(self, reqs: List[Request], why: str):
+        """Drop read-ahead requests nobody waits for. Caller holds self.cond."""
+        for r in reqs:
+            self._finish(r, RecallError("Cancelled", why))
+
     # -- workers ------------------------------------------------------------------------------------
+    def _consolidate(self, bc: str, loaded: Set[str]):
+        """Move waiting requests that also have a copy on bc over to it: one mount instead of two.
+        Caller holds self.cond."""
+        moved = 0
+        for other in list(self.pending):
+            if other == bc or other in self.serving or other in loaded:
+                continue
+            stay = []
+            for r in self.pending[other]:
+                if not r.speculative and bc in r.alts and bc not in r.tried:
+                    r.barcode, (r.path, r.seq) = bc, r.alts[bc]
+                    self.pending.setdefault(bc, []).append(r)
+                    moved += 1
+                else:
+                    stay.append(r)
+            if not any(not r.speculative for r in stay):     # only read-ahead left: not worth a mount
+                self._cancel(stay, "its client requests moved to another cartridge")
+                stay = []
+            if stay:
+                self.pending[other] = stay
+            else:
+                del self.pending[other]
+        if moved:
+            self.stats["moved"] += moved
+            log.info("recall: %d requests moved to %s (copy on a cartridge that is mounted anyway)", moved, bc)
+
+    def _pick(self, now: float, loaded: Set[str]) -> Tuple[Optional[str], float]:
+        """Choose the next cartridge to read, or None and how long to wait. Caller holds self.cond.
+
+        A cartridge in a drive goes first. Otherwise wait for the gather window, then take the cartridge
+        that can serve the most waiting client requests (first or second copy): one mount instead of two."""
+        for bc in list(self.pending):
+            if bc in self.serving:
+                continue
+            if not any(not r.speculative for r in self.pending[bc]):
+                self._cancel(self.pending.pop(bc), "no client request left for this cartridge")
+        waiting = [r for bc, rs in self.pending.items() if bc not in self.serving for r in rs if not r.speculative]
+        if not waiting:
+            return None, 5.0
+        in_drive = [bc for bc in self.pending if bc not in self.serving and bc in loaded]
+        if in_drive:
+            return min(in_drive, key=lambda b: min(r.created for r in self.pending[b])), 0.0
+        gather, quiet = self.cfg.recall_gather_s, min(self.cfg.recall_quiet_s, self.cfg.recall_gather_s)
+        oldest = min(waiting, key=lambda r: r.created)
+        if gather > 0 and now - oldest.created < gather and now - self.last_arrival < quiet:
+            return None, max(0.05, min(oldest.created + gather, self.last_arrival + quiet) - now)
+        score: Dict[str, int] = {}
+        for r in waiting:
+            for bc in set(r.alts) | {r.barcode}:
+                if bc not in self.serving and bc not in r.tried:
+                    score[bc] = score.get(bc, 0) + 1
+        cands = list(score)
+        if now - oldest.created > max(60.0, 4 * gather):         # never let one request starve
+            cands = [bc for bc in cands if bc == oldest.barcode or bc in oldest.alts] or cands
+        if not cands:
+            return None, 1.0
+        return max(cands, key=lambda b: (score[b], b in self.pending, b == oldest.barcode)), 0.0
+
     def _take_tape(self) -> Optional[tuple]:
         with self.cond:
             while not self._stop:
+                timeout = 5.0
                 if self.pending:
                     loaded = self.library.loaded_barcodes()
-                    # mounted tapes first, then the tape whose oldest request has waited longest
-                    bc = min(self.pending, key=lambda b: (b not in loaded, min(r.created for r in self.pending[b])))
-                    return bc, self.pending.pop(bc)
-                self.cond.wait(timeout=5)
+                    bc, timeout = self._pick(time.time(), loaded)
+                    if bc is not None:
+                        self._consolidate(bc, loaded)
+                        reqs = self.pending.pop(bc, [])
+                        if reqs:
+                            self.serving.add(bc)
+                            self.stats["batches"] += 1
+                            return bc, reqs
+                        timeout = 0.05
+                self.cond.wait(timeout=timeout)
         return None
 
     def _worker(self):
@@ -137,40 +272,68 @@ class Recaller:
             except Exception:
                 log.exception("recall worker crashed on %s", barcode)
                 with self.cond:
-                    for r in reqs:
+                    for r in reqs + self.pending.pop(barcode, []):
                         if r.obj["id"] in self.inflight:
                             self._finish(r, RecallError("InternalError", "recall failed"))
+            finally:
+                with self.cond:
+                    self.serving.discard(barcode)
+                    self.cond.notify_all()
+
+    def _client_waits_elsewhere(self) -> bool:
+        """A client waits for a cartridge nobody reads and every recall worker is busy. Caller holds self.cond."""
+        if len(self.serving) < len(self.threads):
+            return False
+        return any(bc not in self.serving and any(not r.speculative for r in rs) for bc, rs in self.pending.items())
 
     def _serve(self, barcode: str, reqs: List[Request]):
         try:
             lease = self.library.acquire(barcode, recall=True)
         except LibraryError as e:
             log.error("recall: cannot mount %s: %s", barcode, e)
-            self._retry_elsewhere(barcode, reqs, str(e))
+            with self.cond:
+                reqs += self.pending.pop(barcode, [])
+                self._cancel([r for r in reqs if r.speculative], "cartridge could not be mounted")
+                self.serving.discard(barcode)
+            self._retry_elsewhere(barcode, [r for r in reqs if not r.speculative], str(e))
             return
         t0 = time.time()
-        served = 0
+        served = ahead = 0
+        pos = -1
         try:
-            while reqs:
-                reqs.sort(key=lambda r: r.seq)           # tape order
-                failed: List[Request] = []
-                for r in reqs:
-                    try:
-                        self._copy_one(lease, r)
-                        served += 1
-                    except RecallError as e:
-                        log.error("recall of %s from %s failed: %s", r.obj["id"], barcode, e.message)
-                        failed.append(r)
-                    except OSError as e:
-                        log.error("recall of %s from %s failed: %s", r.obj["id"], barcode, e)
-                        failed.append(r)
-                if failed:
-                    self._retry_elsewhere(barcode, failed, "read error")
-                with self.cond:                           # more requests for this tape arrived meanwhile?
-                    reqs = self.pending.pop(barcode, [])
+            while True:
+                with self.cond:
+                    reqs += self.pending.pop(barcode, [])
+                    reqs = [r for r in reqs if not r.event.is_set()]
+                    if not reqs:
+                        self.serving.discard(barcode)      # new requests now go to a fresh batch
+                        break
+                    waiting = [r for r in reqs if not r.speculative]
+                    if not waiting and self._client_waits_elsewhere():
+                        log.info("read-ahead on %s stops: a client waits for another cartridge", barcode)
+                        self._cancel(reqs, "read-ahead gave way to a client request")
+                        self.serving.discard(barcode)
+                        break
+                    pool = waiting or reqs
+                    fwd = [r for r in pool if r.seq >= pos]
+                    r = min(fwd or pool, key=lambda x: x.seq)   # elevator: onwards in tape order, then wrap
+                    reqs.remove(r)
+                try:
+                    self._copy_one(lease, r)
+                    pos = r.seq
+                    served += 1
+                    ahead += r.speculative
+                except (RecallError, OSError) as e:
+                    msg = e.message if isinstance(e, RecallError) else str(e)
+                    log.error("recall of %s from %s failed: %s", r.obj["id"], barcode, msg)
+                    if r.speculative:
+                        with self.cond:
+                            self._cancel([r], "read error")
+                    else:
+                        self._retry_elsewhere(barcode, [r], "read error")
         finally:
             lease.release()
-        log.info("recalled %d objects from %s in %.1fs", served, barcode, time.time() - t0)
+        log.info("recalled %d objects (%d read ahead) from %s in %.1fs", served, ahead, barcode, time.time() - t0)
 
     def _retry_elsewhere(self, barcode: str, reqs: List[Request], why: str):
         with self.cond:

@@ -97,7 +97,9 @@ def cmd_status(args):
     print(f"objects        {s['objects']:,}  ({_gib(s['bytes'])})")
     print(f"disk cache     {_gib(s['cache_bytes'])} of {_gib(s['cache_max_bytes'])}")
     print(f"staged (not yet {s['copies']}x on tape)  {s['staged_objects']:,} objects, {_gib(s['staged_bytes'])}")
-    print(f"recalls pending {s['recalls_pending']};  writing to: {s['migrating_to'] or '-'}")
+    ra = s.get("recalls_readahead", 0)
+    print(f"recalls pending {s['recalls_pending']}" + (f" (+{ra} read ahead)" if ra else "") +
+          f";  writing to: {s['migrating_to'] or '-'}")
     v = s.get("versitygw")
     if v is not None:
         state = f"running, pid {v['pid']}, up {v['uptime_s']} s" if v["running"] else "NOT RUNNING"

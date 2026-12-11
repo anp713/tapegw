@@ -61,6 +61,7 @@ class Gateway:
         s["copies"] = self.cfg.copies
         s["drives"] = self.library.snapshot()
         s["recalls_pending"] = self.recaller.pending_count()
+        s["recalls_readahead"] = self.recaller.readahead_count()
         s["migrating_to"] = ", ".join(self.migrator.active_barcodes) or None
         s["max_writers"] = self.migrator.max_writers
         s["writing"] = sorted(self.migrator.active_barcodes)

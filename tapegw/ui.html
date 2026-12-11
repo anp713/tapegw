@@ -271,7 +271,8 @@
     $("t-staged").textContent = size(s.staged_bytes);
     $("t-staged-sub").textContent = num(s.staged_objects) + " objects not yet on " + s.copies + " tape(s); batch starts at " + size(s.batch_min_bytes);
     $("t-recalls").textContent = num(s.recalls_pending);
-    $("t-recalls-sub").textContent = s.recalls_pending ? "clients are waiting for tape reads" : "no client is waiting";
+    $("t-recalls-sub").textContent = (s.recalls_pending ? "clients are waiting for tape reads" : "no client is waiting") +
+      (s.recalls_readahead ? "; " + num(s.recalls_readahead) + " files read ahead" : "");
     $("sub").textContent = s.drives.length + " drives, up to " + s.max_writers + " writer" + (s.max_writers === 1 ? "" : "s");
 
     var writing = {}; (s.writing || []).forEach(function (b) { writing[b] = 1; });

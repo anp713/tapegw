@@ -148,8 +148,10 @@ class Top:
                             f"(batch at {_size(s['batch_min_bytes'])})")
         y += 1
         self.put(win, y, 1, "Recalls ", C["dim"])
+        ra = s.get("recalls_readahead", 0)
         self.put(win, y, 9, f"{s['recalls_pending']:>10}  " +
-                 ("clients waiting for tape reads" if s["recalls_pending"] else "nobody waiting"),
+                 ("clients waiting for tape reads" if s["recalls_pending"] else "nobody waiting") +
+                 (f", {ra:,} files read ahead" if ra else ""),
                  C["amber"] if s["recalls_pending"] else 0)
         y += 2
 
