@@ -155,13 +155,13 @@ Maintenance jobs run one at a time per drive and step aside when someone is wait
 
 ### Screenshots (demo)
 
-These screenshots come from tapegw 1.2.0 running against a simulated library (24 LTO-9 cartridges, 2 drives, a few GB of test data), so the amounts are small. The screens on tapegw look the same.
+The Overview tab is from the production system (tapegw 1.3.0, 18.2 TB stored). The other screenshots come from tapegw running against a simulated library (24 LTO-9 cartridges, 2 drives, a few GB of test data), so their amounts are small; the screens look the same.
 
 **Terminal monitor, `tapegw top`:** a recall on drive 0 and a tape write on drive 1 at the same time; below that, the cartridge list.
 
 ![tapegw top in a terminal](images/tapegw-top.png)
 
-**Web page, Overview tab:** stored data, disk cache, data waiting for tape, recalls, the state of each drive, throughput, alerts, maintenance jobs and the cartridges.
+**Web page, Overview tab:** stored data, disk cache, data waiting for tape, recalls, the state of each drive, throughput, alerts, maintenance jobs and the cartridges. Here both drives write the same batch at the same time, copy 1 to 011218 and copy 2 to 011219; the first pair (011216, 011217) is full with 17.5 TB each, and six new cartridges have been calibrated and formatted ahead of time.
 
 ![Web page, Overview tab](images/webui-overview.png)
 
