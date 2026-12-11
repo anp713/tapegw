@@ -1,6 +1,8 @@
 """Wires the components together."""
 from __future__ import annotations
 
+from . import __version__
+
 import logging
 import time
 import os
@@ -58,6 +60,7 @@ class Gateway:
     def status(self) -> dict:
         s = self.catalog.stats(self.cfg.copies)
         s["cache_max_bytes"] = self.cfg.cache_max_bytes
+        s["version"] = __version__
         s["copies"] = self.cfg.copies
         s["drives"] = self.library.snapshot()
         s["recalls_pending"] = self.recaller.pending_count()

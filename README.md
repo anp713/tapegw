@@ -27,8 +27,8 @@ Download `tapegw-<version>.tar.gz` from [Releases](https://github.com/anp713/tap
 the prebuilt versitygw and plugin (x86_64, glibc 2.34 or newer).
 
 ```
-tar xzf tapegw-1.4.0.tar.gz
-cd tapegw-1.4.0 && sudo ./install.sh --deps
+tar xzf tapegw-1.4.1.tar.gz
+cd tapegw-1.4.1 && sudo ./install.sh --deps
 sudo vi /etc/tapegw/tapegw.toml          # drives, changer, cache, keys
 sudo systemctl enable --now tapegw
 tapegw status

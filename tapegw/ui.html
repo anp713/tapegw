@@ -273,7 +273,7 @@
     $("t-recalls").textContent = num(s.recalls_pending);
     $("t-recalls-sub").textContent = (s.recalls_pending ? "clients are waiting for tape reads" : "no client is waiting") +
       (s.recalls_readahead ? "; " + num(s.recalls_readahead) + " files read ahead" : "");
-    $("sub").textContent = s.drives.length + " drives, up to " + s.max_writers + " writer" + (s.max_writers === 1 ? "" : "s");
+    $("sub").textContent = (s.version ? "version " + s.version + " · " : "") + s.drives.length + " drives, up to " + s.max_writers + " writer" + (s.max_writers === 1 ? "" : "s");
 
     var writing = {}; (s.writing || []).forEach(function (b) { writing[b] = 1; });
     var maint = {}; (s.maintenance || []).forEach(function (b) { maint[b] = 1; });

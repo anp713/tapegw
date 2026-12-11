@@ -336,8 +336,8 @@ dots and hyphens. The tape manifests keep the old name; the rename is recorded i
 ## Installation (any Linux distribution with systemd)
 
 ```
-tar xzf tapegw-1.4.0.tar.gz -C /root/src
-cd /root/src/tapegw-1.4.0
+tar xzf tapegw-1.4.1.tar.gz -C /root/src
+cd /root/src/tapegw-1.4.1
 ./install.sh --deps        # --deps installs OS packages with dnf, apt-get or zypper
 vi /etc/tapegw/tapegw.toml
 systemctl enable --now tapegw

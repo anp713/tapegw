@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 (2026-12-11)
+
+* The web page header and `tapegw top` show the version tapegw is running. `tapegw status` shows it too and
+  warns when a newer version is installed but tapegw has not been restarted. New: `tapegw --version`.
+
 ## 1.4.0 (2026-12-11)
 
 * Recall batching. When a client (Starfish restoring a folder, a restore job, many parallel GETs) asks

@@ -112,7 +112,7 @@ class Top:
         win.erase()
         h, w = win.getmaxyx()
         C = self.colors
-        title = " tapegw top "
+        title = " tapegw top " + (f"· version {self.status['version']} " if self.status and self.status.get("version") else "")
         stamp = time.strftime("%H:%M:%S", time.localtime(self.updated)) if self.updated else "never"
         right = f"updated {stamp} · every {self.interval:g} s "
         self.put(win, 0, 0, " " * (w - 1), C["head"])

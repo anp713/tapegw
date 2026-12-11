@@ -1,6 +1,8 @@
 """tapegw command line: `serve` runs the gateway, the other commands talk to its admin API."""
 from __future__ import annotations
 
+from . import __version__
+
 import argparse
 import json
 import logging
@@ -92,6 +94,8 @@ def cmd_serve(args):
 
 def cmd_status(args):
     s = _admin(args, "GET", "/status")
+    print(f"version        {s.get('version', 'unknown')} (running)"
+          + (f", {__version__} installed: restart tapegw" if s.get("version") not in (None, __version__) else ""))
     if s.get("catalog"):
         print(f"catalog        {s['catalog']}")
     print(f"objects        {s['objects']:,}  ({_gib(s['bytes'])})")
@@ -422,6 +426,7 @@ def cmd_top(args):
 def main(argv=None):
     p = argparse.ArgumentParser(prog="tapegw", description="LTFS tape library behind an S3 API")
     p.add_argument("-c", "--config", default="/etc/tapegw/tapegw.toml")
+    p.add_argument("-V", "--version", action="version", version=f"tapegw {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve", help="run the gateway")
     s.add_argument("--log-level", default="info")

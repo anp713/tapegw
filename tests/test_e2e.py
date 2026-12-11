@@ -834,3 +834,10 @@ def test_bucket_rename(make_gw):
     gw.cache.evict_to(0)
     assert all(c.get("starfish", k)[2] == v for k, v in data.items())                # also from tape
     assert gw.catalog._all("SELECT old, new FROM bucket_renames", ()) == [{"old": "pilot", "new": "starfish"}]
+
+
+def test_status_reports_the_running_version(make_gw):
+    gw = make_gw()
+    s = json.load(urllib.request.urlopen(f"http://127.0.0.1:{gw.admin_port}/status"))
+    want = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "VERSION")).read().strip()
+    assert s["version"] == want
