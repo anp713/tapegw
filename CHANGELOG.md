@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.2 (2026-12-13)
+
+* `batch_min_bytes` defaults to 1 TB (was 100 GiB), as the guide recommends for LTO-9.
+* `tape.log` says why each tape write started: `write started: 812 objects (1.0 TB) as copy 1; reason:
+  1.0 TB waiting for tape (batch_min_bytes 1.0 TB)`, or the oldest object's waiting time
+  (`batch_max_age_s`), or a flush. The `wrote …` line repeats the reason.
+
 ## 1.5.1 (2026-12-13)
 
 * Rotated log files are compressed with gzip (`tape.log.2026-12-12.gz`) and kept for 10 years

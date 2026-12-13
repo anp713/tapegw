@@ -47,6 +47,7 @@ class Migrator(threading.Thread):
         self.cfg, self.catalog, self.cache, self.library = cfg, catalog, cache, library
         self.kick = threading.Event()
         self.flush_requested = False
+        self.reason_for: Dict[str, str] = {}      # barcode -> why its current write batch started
         self._halt = threading.Event()
         self.lock = threading.Lock()
         self.busy_tapes: Set[str] = set()
@@ -105,9 +106,15 @@ class Migrator(threading.Thread):
                 if self.writers == 0:
                     self.flush_requested = False
                 return None
-            due = (self.flush_requested or total >= self.cfg.batch_min_bytes
-                   or time.time() - oldest >= self.cfg.batch_max_age_s)
-            if not due:
+            age = time.time() - oldest
+            if self.flush_requested:
+                reason = f"flush requested, {logs_size(total)} waiting"
+            elif total >= self.cfg.batch_min_bytes:
+                reason = f"{logs_size(total)} waiting for tape (batch_min_bytes {logs_size(self.cfg.batch_min_bytes)})"
+            elif age >= self.cfg.batch_max_age_s:
+                reason = (f"oldest object waited {age / 3600:.1f} h (batch_max_age_s {self.cfg.batch_max_age_s / 3600:g} h), "
+                          f"{logs_size(total)} waiting")
+            else:
                 return None
             # parallel copies: one job drives `copies` tapes at once (needs that many free writers)
             k = self.cfg.copies if (self.cfg.copy_mode == "parallel" and self.cfg.copies > 1
@@ -139,6 +146,9 @@ class Migrator(threading.Thread):
                     for (b, _), c in zip(picks, pick_sets):
                         self.busy_tapes.add(b)
                         self.want_set[b] = c
+                        self.reason_for[b] = reason
+                        logs.tape(b, "write started: %d objects (%s) as copy %s; reason: %s",
+                                  len(batch), logs_size(nbytes), c, reason)
                     self.writers += len(picks)
                     return ("parallel", picks, batch)
                 # fewer than two usable tapes: fall through to a single-tape job
@@ -162,6 +172,9 @@ class Migrator(threading.Thread):
             self.catalog.claim(o["id"] for o in batch)       # persisted: staged queries skip claimed rows
             self.busy_tapes.add(barcode)
             self.want_set[barcode] = want
+            self.reason_for[barcode] = reason
+            logs.tape(barcode, "write started: %d objects (%s)%s; reason: %s", len(batch),
+                      logs_size(sum(o["size"] for o in batch)), f" as copy {want}" if want else "", reason)
             self.writers += 1
             return barcode, is_new, batch
 
@@ -190,6 +203,7 @@ class Migrator(threading.Thread):
             for b in tapes:
                 self.busy_tapes.discard(b)
                 self.want_set.pop(b, None)
+                self.reason_for.pop(b, None)
             self.writers -= len(tapes)
         self.kick.set()
 
@@ -304,8 +318,9 @@ class Migrator(threading.Thread):
             if tape["state"] == "new":
                 self.catalog.promote_new_tape(barcode)
                 logs.tape(barcode, "state new -> active (first write)")
-            logs.tape(barcode, "wrote %d objects (%s) in %.1fs (%.0f MB/s), copy set %s", n, logs_size(written),
-                      time.time() - t0, written / max(time.time() - t0, 1e-6) / 1e6, ws if ws is not None else "-")
+            logs.tape(barcode, "wrote %d objects (%s) in %.1fs (%.0f MB/s), copy set %s; started because %s", n,
+                      logs_size(written), time.time() - t0, written / max(time.time() - t0, 1e-6) / 1e6,
+                      ws if ws is not None else "-", self.reason_for.get(barcode, "?"))
         if full or (results and free < self.cfg.tape_reserve_bytes + self.cfg.tape_full_threshold_bytes):
             if self.catalog.mark_tape_full(barcode):
                 logs.tape(barcode, "state -> full (free space below the reserve)")
@@ -444,8 +459,9 @@ class Migrator(threading.Thread):
                 self.catalog.promote_new_tape(sk.barcode)
                 logs.tape(sk.barcode, "state new -> active (first write)")
             el = max(time.time() - sk.t0, 1e-6)
-            logs.tape(sk.barcode, "wrote %d objects (%s) in %.1fs (%.0f MB/s), copy set %s", n, logs_size(sk.written),
-                      el, sk.written / el / 1e6, sk.copy_set if sk.copy_set is not None else "-")
+            logs.tape(sk.barcode, "wrote %d objects (%s) in %.1fs (%.0f MB/s), copy set %s; started because %s", n,
+                      logs_size(sk.written), el, sk.written / el / 1e6,
+                      sk.copy_set if sk.copy_set is not None else "-", self.reason_for.get(sk.barcode, "?"))
         if sk.full or (sk.results and sk.free < self.cfg.tape_reserve_bytes + self.cfg.tape_full_threshold_bytes):
             if self.catalog.mark_tape_full(sk.barcode):
                 logs.tape(sk.barcode, "state -> full (free space below the reserve)")

@@ -13,7 +13,7 @@ library layer is pluggable (`mtx`, your own script, or a built-in fake for testi
 
 * **PUT** lands on the disk cache and is acknowledged immediately. Nothing is on tape yet, so size the
   cache for your ingest bursts and the time until the next batch.
-* **Migration** writes to tape in batches: when `batch_min_bytes` is staged, when the oldest staged
+* **Migration** writes to tape in batches (the reason is logged in `tape.log`: `write started: … reason: …`): when `batch_min_bytes` (default 1 TB) is staged, when the oldest staged
   object is `batch_max_age_s` old, or on `tapegw flush`. One batch = one cartridge mount, written
   sequentially in a single pass. With `copies = 2` every object goes to two *different* cartridges.
   Each tape also gets a JSON manifest (`manifests/`) and objects are stored as `objects/<xx>/<id>`.
@@ -356,8 +356,8 @@ dots and hyphens. The tape manifests keep the old name; the rename is recorded i
 ## Installation (any Linux distribution with systemd)
 
 ```
-tar xzf tapegw-1.5.1.tar.gz -C /root/src
-cd /root/src/tapegw-1.5.1
+tar xzf tapegw-1.5.2.tar.gz -C /root/src
+cd /root/src/tapegw-1.5.2
 ./install.sh --deps        # --deps installs OS packages with dnf, apt-get or zypper
 vi /etc/tapegw/tapegw.toml
 systemctl enable --now tapegw

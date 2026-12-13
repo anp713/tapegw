@@ -225,3 +225,29 @@ def test_read_tail_days_limits_how_far_back(tmp_path):
             f.write(f"{back} days ago x\n")
     assert logs.read_tail(str(p), 10, "x", days=7) == ["2 days ago x", "today x"]
     assert logs.read_tail(str(p), 10, "x") == ["40 days ago x", "2 days ago x", "today x"]
+
+
+def test_tape_log_says_why_a_write_started(make_gw, logdir):
+    gw = make_gw(batch_min_bytes=100 * KiB, batch_max_age_s=10**6)
+    c = gw.client
+    c.request("PUT", "/why")
+    for i in range(3):                                   # 3 x 40 KiB: crosses the 100 KiB minimum
+        c.put("why", f"f{i}", blob(40 * KiB, i))
+    wait_for(lambda: "started because" in _read(logdir, "tape"), msg="size-triggered write")
+    tape = _read(logdir, "tape")
+    assert "write started: 3 objects" in tape and "waiting for tape (batch_min_bytes 102400 bytes)" in tape
+    c.put("why", "late", blob(10 * KiB, 9))
+    flush_and_wait(gw)
+    assert "reason: flush requested" in _read(logdir, "tape")
+
+
+def test_old_data_starts_a_write_with_the_age_reason(make_gw, logdir):
+    gw = make_gw(batch_max_age_s=1)
+    gw.client.request("PUT", "/age")
+    gw.client.put("age", "x", blob(10 * KiB, 1))
+    wait_for(lambda: "oldest object waited" in _read(logdir, "tape"), msg="age-triggered write")
+    assert "(batch_max_age_s 0.000277778 h)" in _read(logdir, "tape")
+
+
+def test_default_batch_is_one_terabyte():
+    assert Config().batch_min_bytes == 10**12

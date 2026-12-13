@@ -81,7 +81,7 @@ class Config:
 
     # --- migration to tape ----------------------------------------------------
     copies: int = 1                           # tape copies per object (2 = on two different tapes)
-    batch_min_bytes: int = 100 * GiB          # start a tape write when this much is staged ...
+    batch_min_bytes: int = 10**12             # start a tape write when this much (1 TB) is staged ...
     batch_max_age_s: int = 6 * 3600           # ... or when the oldest staged object is this old
     batch_max_bytes: int = 2000 * GiB
     batch_max_objects: int = 200_000          # cap per batch (bounds memory and the size of one LTFS index update)
