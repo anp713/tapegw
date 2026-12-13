@@ -29,6 +29,8 @@ from xml.sax.saxutils import escape
 from .gateway import Gateway
 from .s3auth import AuthError, verify_request
 
+from . import logs
+
 log = logging.getLogger("tapegw.s3")
 
 BUF = 1 << 20
@@ -128,6 +130,13 @@ class S3Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         log.debug("%s %s", self.address_string(), fmt % args)
+
+    def log_request(self, code="-", size="-"):
+        """One line per request in s3-access.log: time client "METHOD path" status request-id."""
+        if self.server.gw.cfg.s3_access_log:
+            logs.s3_access('%s %s "%s %s" %s %s' % (
+                time.strftime("[%d/%b/%Y:%H:%M:%S %z]"), self.client_address[0], self.command,
+                self.path.partition("?")[0], getattr(code, "value", code), getattr(self, "request_id", "-")))
 
     # -------------------------------------------------------------------------- dispatch
     def do_GET(self): self._dispatch("GET")
@@ -735,6 +744,17 @@ class AdminHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _logs(self, gw, q):
+        cfg = gw.cfg
+        name = q.get("name", "tape")
+        if name not in logs.LOG_FILES:
+            return self._json({"error": f"unknown log {name}"}, 400)
+        if not cfg.log_dir:
+            return self._json({"name": name, "lines": [], "error": "log_dir is not set: logs go to the journal only"})
+        n = max(1, min(int(q.get("lines", "200") or 200), 2000))
+        path = os.path.join(cfg.log_dir, logs.LOG_FILES[name])
+        return self._json({"name": name, "file": path, "lines": logs.read_tail(path, n, q.get("grep", ""))})
+
     def _go(self):
         gw: Gateway = self.server.gw
         path, _, qs = self.path.partition("?")
@@ -746,6 +766,8 @@ class AdminHandler(BaseHTTPRequestHandler):
                 return self._json(gw.status())
             if self.command == "GET" and path == "/buckets":
                 return self._json({"buckets": [b["name"] for b in gw.catalog.list_buckets()]})
+            if self.command == "GET" and path == "/logs":
+                return self._logs(gw, q)
             if self.command == "GET" and path == "/browse":
                 r = gw.browse(q.get("bucket", ""), q.get("prefix", ""), q.get("after", ""),
                               int(q.get("limit", "200") or 200), "" if q.get("recursive") == "1" else "/")
@@ -894,7 +916,10 @@ class UIHandler(AdminHandler):
             return self._go()
         if self.command == "POST" and path == "/maint" and self._maint_allowed():
             return self._go()
-        if self.command != "GET" or path not in ("/", "/ui", "/status", "/tapes", "/buckets", "/browse",
+        if path == "/logs" and not self.server.gw.cfg.ui_show_logs:
+            return self._json({"name": "", "lines": [], "error": "the Logs tab is switched off on this port "
+                               "(ui_show_logs = false); use tapegw logs on the server"})
+        if self.command != "GET" or path not in ("/", "/ui", "/status", "/tapes", "/buckets", "/browse", "/logs",
                                                  "/restores", "/restore", "/maint", "/maint/offsite-candidates"):
             return self._json({"error": "read-only"}, 403)
         return self._go()

@@ -86,6 +86,7 @@
       <button type="button" data-view="overview" aria-pressed="true">Overview</button>
       <button type="button" data-view="files" aria-pressed="false">Files</button>
       <button type="button" data-view="maint" aria-pressed="false">Maintenance</button>
+      <button type="button" data-view="logs" aria-pressed="false">Logs</button>
     </nav>
     <div class="muted">Updated <span id="updated">never</span> &middot; <span id="conn">connecting</span></div>
   </header>
@@ -215,6 +216,30 @@
     <section class="card" style="margin-top:16px">
       <h2>Jobs</h2>
       <div id="m-jobs" class="muted">No jobs yet.</div>
+    </section>
+  </div>
+
+  <div id="view-logs" hidden>
+    <section class="card" style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">
+        <h2 style="margin:0">Logs</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <label class="muted" for="l-name">Log</label>
+          <select id="l-name">
+            <option value="tape">Cartridges and drives (tape.log)</option>
+            <option value="recall">Reads from tape for clients (recall.log)</option>
+            <option value="commands">LTFS and changer commands (commands.log)</option>
+            <option value="s3">S3 requests (s3-access.log)</option>
+            <option value="tapegw">Everything (tapegw.log)</option>
+          </select>
+          <label class="muted" for="l-grep">Filter</label>
+          <input id="l-grep" type="search" placeholder="barcode, bucket, key, error ..." style="min-width:220px">
+          <select id="l-lines" aria-label="Lines"><option>100</option><option selected>300</option><option>1000</option><option>2000</option></select>
+          <label class="muted"><input id="l-auto" type="checkbox" checked> refresh every 5 s</label>
+        </div>
+      </div>
+      <div id="l-file" class="muted" style="font-size:12px"></div>
+      <pre id="l-out" style="margin:0;max-height:70vh;overflow:auto;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-all;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px">loading ...</pre>
     </section>
   </div>
 
@@ -431,6 +456,27 @@
     });
   }
 
+  // ---------------------------------------------------------------- logs view
+  var lTimer = null;
+  function loadLogs() {
+    clearTimeout(lTimer);
+    var q = "logs?name=" + encodeURIComponent($("l-name").value) + "&lines=" + $("l-lines").value +
+            "&grep=" + encodeURIComponent($("l-grep").value.trim());
+    var out = $("l-out"), atEnd = out.scrollTop + out.clientHeight >= out.scrollHeight - 20;
+    getJSON(q).then(function (r) {
+      $("l-file").textContent = r.error ? r.error : (r.file + " \u00b7 last " + r.lines.length + " lines");
+      out.textContent = r.lines.length ? r.lines.join("\n") : (r.error ? "" : "(no lines)");
+      if (atEnd) out.scrollTop = out.scrollHeight;
+    }).catch(function (e) {
+      $("l-file").textContent = "cannot load the log (" + e.message + ")";
+    }).then(function () {
+      if (!$("view-logs").hidden && $("l-auto").checked) lTimer = setTimeout(loadLogs, 5000);
+    });
+  }
+  ["l-name", "l-lines", "l-auto"].forEach(function (id) { $(id).addEventListener("change", loadLogs); });
+  var lDeb = null;
+  $("l-grep").addEventListener("input", function () { clearTimeout(lDeb); lDeb = setTimeout(loadLogs, 400); });
+
   // ---------------------------------------------------------------- files view
   var fState = { bucket: "", prefix: "", after: null, loaded: false };
   function showView(v) {
@@ -438,8 +484,10 @@
     $("view-overview").style.display = v === "overview" ? "flex" : "none";
     $("view-files").hidden = v !== "files";
     $("view-maint").hidden = v !== "maint";
-    clearTimeout(mTimer);
+    $("view-logs").hidden = v !== "logs";
+    clearTimeout(mTimer); clearTimeout(lTimer);
     if (v === "maint") loadMaint();
+    if (v === "logs") loadLogs();
     if (v === "files") loadJobs().then(function () { if (!fState.loaded) loadBuckets(); });
   }
   document.querySelectorAll(".tabs button").forEach(function (b) {

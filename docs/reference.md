@@ -240,6 +240,23 @@ tapegw serves a live dashboard (drives, cache, staged data, recalls, throughput,
 
 The throughput chart is computed in the browser from catalog totals, so it starts empty when the page is opened.
 
+## Logs
+
+`tapegw.logs` writes, besides stderr (journal), five files to `log_dir` (default `/var/log/tapegw`,
+`""` = journal only), rotated at midnight with `log_keep_days` (30) old files kept:
+
+| File | Logger | Content |
+| --- | --- | --- |
+| `tapegw.log` | `tapegw.*` | everything (as in the journal) |
+| `tape.log` | `tapegw.tape` | cartridge/drive history: load, unload, mount (purpose, read-only), unmount (index written), format, write and read batches, state changes, export/import, maintenance jobs; also propagated to `tapegw.log` |
+| `commands.log` | `tapegw.cmd` | every external command via `logs.run()` with exit code and duration, output on failure; the ltfs FUSE process's stdout/stderr (`logs.ProcessLog`), LTFS `…E`/`…W` messages as WARNING; routine polls at DEBUG |
+| `s3-access.log` | `tapegw.s3access` | versitygw's access log (started with `--access-log stdout`, lines recognised by the supervisor; AWS server access log format), or one line per request from the builtin S3 server; `s3_access_log = false` turns it off |
+| `recall.log` | `tapegw.recalls` | one line per client-waited recall: result, bucket, key, size, cartridge, wait; read-ahead completions marked `readahead` |
+
+`tapegw logs [tapegw|tape|commands|s3|recall] [-n N] [-f] [--grep TEXT] [--tape BARCODE]` reads them (also
+the rotated files). The admin API serves `GET /logs?name=tape&lines=300&grep=011216` (max 2000 lines); the
+monitoring page's Logs tab uses it, on `ui_listen` only with `ui_show_logs = true` (default).
+
 ## Terminal monitor
 
 `tapegw top` is a full-screen terminal view of the same data (drives, cache, staged data, recalls, throughput
@@ -336,8 +353,8 @@ dots and hyphens. The tape manifests keep the old name; the rename is recorded i
 ## Installation (any Linux distribution with systemd)
 
 ```
-tar xzf tapegw-1.4.1.tar.gz -C /root/src
-cd /root/src/tapegw-1.4.1
+tar xzf tapegw-1.5.0.tar.gz -C /root/src
+cd /root/src/tapegw-1.5.0
 ./install.sh --deps        # --deps installs OS packages with dnf, apt-get or zypper
 vi /etc/tapegw/tapegw.toml
 systemctl enable --now tapegw

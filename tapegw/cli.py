@@ -45,8 +45,8 @@ def cmd_serve(args):
     cfg = load_config(args.config)
     if not cfg.drives:
         sys.exit("no [[drive]] sections in the config")
-    logging.basicConfig(level=getattr(logging, args.log_level.upper()),
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from . import logs
+    logs.setup(cfg, getattr(logging, args.log_level.upper()))
     # one gateway per library: a second copy must stop before it touches the changer
     import fcntl
     os.makedirs(cfg.state_dir, exist_ok=True)
@@ -410,6 +410,42 @@ def cmd_restore(args):
         time.sleep(5)
 
 
+def cmd_logs(args):
+    from . import logs
+    cfg = load_config(args.config)
+    if not cfg.log_dir:
+        sys.exit("log_dir is not set in the config: tapegw logs only to the journal (journalctl -u tapegw)")
+    path = os.path.join(cfg.log_dir, logs.LOG_FILES[args.name])
+    if not os.path.exists(path):
+        sys.exit(f"{path} does not exist (yet)")
+    grep = args.tape or args.grep or ""
+    for line in logs.read_tail(path, args.lines, grep):
+        print(line)
+    if not args.follow:
+        return
+    import time as _t
+    f = open(path, encoding="utf-8", errors="replace")
+    f.seek(0, 2)
+    ino = os.fstat(f.fileno()).st_ino
+    try:
+        while True:
+            line = f.readline()
+            if line:
+                if not grep or grep in line:
+                    print(line.rstrip("\n"), flush=True)
+                continue
+            _t.sleep(0.5)
+            try:
+                if os.stat(path).st_ino != ino:              # rotated at midnight
+                    f.close()
+                    f = open(path, encoding="utf-8", errors="replace")
+                    ino = os.fstat(f.fileno()).st_ino
+            except FileNotFoundError:
+                pass
+    except KeyboardInterrupt:
+        pass
+
+
 def cmd_top(args):
     from .top import run
     if args.url:
@@ -445,6 +481,15 @@ def main(argv=None):
     rs.add_argument("--force", action="store_true", help="start even if it is larger than the free cache")
     rs.add_argument("--list", action="store_true", help="list restore jobs and their progress")
     rs.set_defaults(fn=cmd_restore)
+    lg = sub.add_parser("logs", help="show a log file: tapegw, tape, commands, s3, recall")
+    lg.add_argument("name", nargs="?", default="tapegw", choices=["tapegw", "tape", "commands", "s3", "recall"],
+                    help="tapegw: everything; tape: cartridge/drive history; commands: LTFS and changer commands; "
+                         "s3: one line per S3 request; recall: objects clients waited for")
+    lg.add_argument("-n", "--lines", type=int, default=50, help="how many lines (default 50)")
+    lg.add_argument("-f", "--follow", action="store_true", help="keep showing new lines (Ctrl+C stops)")
+    lg.add_argument("--grep", help="only lines containing this text")
+    lg.add_argument("--tape", metavar="BARCODE", help="only lines about this cartridge")
+    lg.set_defaults(fn=cmd_logs)
     tp = sub.add_parser("top", help="full-screen terminal monitor (q quits)")
     tp.add_argument("-n", "--interval", type=float, default=2.0, help="refresh interval in seconds")
     tp.add_argument("--url", help="admin API URL of a remote gateway, e.g. http://127.0.0.1:8334 via an ssh tunnel")

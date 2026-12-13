@@ -24,9 +24,18 @@ from .catalog import Catalog
 from .config import Config
 from .library import Library, LibraryError
 
+from . import logs
+
 log = logging.getLogger("tapegw.migrator")
 
 COPY_BUF = 16 * 1024 * 1024   # big writes keep LTO streaming
+
+
+def logs_size(n: int) -> str:
+    for unit, f in (("TB", 1e12), ("GB", 1e9), ("MB", 1e6)):
+        if n >= f:
+            return f"{n / f:.1f} {unit}"
+    return f"{n} bytes"
 
 
 class Migrator(threading.Thread):
@@ -224,7 +233,7 @@ class Migrator(threading.Thread):
         try:
             lease = self.library.acquire(barcode, writable=True, format_new=is_new)
         except LibraryError as e:
-            log.error("cannot use tape %s: %s", barcode, e)
+            logs.tape(barcode, "cannot use for writing: %s", e, level=logging.ERROR)
             self._cooldown(barcode)
             return 0
         try:
@@ -294,11 +303,12 @@ class Migrator(threading.Thread):
             self.catalog.tape_wrote(barcode, written, seq)
             if tape["state"] == "new":
                 self.catalog.promote_new_tape(barcode)
-            log.info("wrote %d objects (%d bytes) to %s in %.1fs (%.0f MB/s)", n, written, barcode,
-                     time.time() - t0, written / max(time.time() - t0, 1e-6) / 1e6)
+                logs.tape(barcode, "state new -> active (first write)")
+            logs.tape(barcode, "wrote %d objects (%s) in %.1fs (%.0f MB/s), copy set %s", n, logs_size(written),
+                      time.time() - t0, written / max(time.time() - t0, 1e-6) / 1e6, ws if ws is not None else "-")
         if full or (results and free < self.cfg.tape_reserve_bytes + self.cfg.tape_full_threshold_bytes):
             if self.catalog.mark_tape_full(barcode):
-                log.info("tape %s marked full", barcode)
+                logs.tape(barcode, "state -> full (free space below the reserve)")
         self.cache.kick.set()                     # newly safe objects may now be evictable
         return len(results) or (1 if full else 0)   # marking a tape full is progress: pick another
 
@@ -422,7 +432,7 @@ class Migrator(threading.Thread):
             return 0
         lease.release()
         if sk.error is not None:
-            log.error("tape %s failed during the batch (%s); nothing recorded for it", sk.barcode, sk.error)
+            logs.tape(sk.barcode, "failed during the batch (%s); nothing recorded for it", sk.error, level=logging.ERROR)
             self._cooldown(sk.barcode)
             return 0
         if sk.results:
@@ -432,12 +442,13 @@ class Migrator(threading.Thread):
             self.catalog.tape_wrote(sk.barcode, sk.written, sk.seq)
             if sk.tape["state"] == "new":
                 self.catalog.promote_new_tape(sk.barcode)
+                logs.tape(sk.barcode, "state new -> active (first write)")
             el = max(time.time() - sk.t0, 1e-6)
-            log.info("wrote %d objects (%d bytes) to %s in %.1fs (%.0f MB/s)", n, sk.written, sk.barcode,
-                     el, sk.written / el / 1e6)
+            logs.tape(sk.barcode, "wrote %d objects (%s) in %.1fs (%.0f MB/s), copy set %s", n, logs_size(sk.written),
+                      el, sk.written / el / 1e6, sk.copy_set if sk.copy_set is not None else "-")
         if sk.full or (sk.results and sk.free < self.cfg.tape_reserve_bytes + self.cfg.tape_full_threshold_bytes):
             if self.catalog.mark_tape_full(sk.barcode):
-                log.info("tape %s marked full", sk.barcode)
+                logs.tape(sk.barcode, "state -> full (free space below the reserve)")
         return len(sk.results)
 
 
@@ -519,7 +530,7 @@ class _TapeSink(threading.Thread):
                     log.warning("tape %s is full or went read-only (%s)", self.barcode, e.strerror)
                     self.full = True
                 else:
-                    log.error("write to tape %s failed: %s", self.barcode, e)
+                    logs.tape(self.barcode, "write failed: %s", e, level=logging.ERROR)
                     self.error = str(e)
             except Exception as e:                  # never die: the feeder would block on a full queue
                 if cur:

@@ -10,6 +10,8 @@ from typing import Dict, List, Optional, Set
 from .config import Config, DriveCfg
 from .drivers import Changer, DriverError, Ltfs
 
+from . import logs
+
 log = logging.getLogger("tapegw.library")
 
 
@@ -41,7 +43,7 @@ class Lease:
 
     def commit(self):
         """Unmount so LTFS writes its index. Raises if that fails; the data is not safe until it returns."""
-        self.lib._unmount(self.drive, self.barcode)
+        self.lib._unmount(self.drive, self.barcode, "write done")
 
     def release(self):
         if self._released:
@@ -49,7 +51,7 @@ class Lease:
         self._released = True
         if self.writable and self.drive.mounted:
             try:
-                self.lib._unmount(self.drive, self.barcode)
+                self.lib._unmount(self.drive, self.barcode, "write done")
             except Exception:
                 log.exception("unmount on release failed for %s", self.barcode)
         with self.lib.cond:
@@ -63,10 +65,9 @@ class Lease:
         try:
             unloaded = False
             if d.mounted:
-                unloaded = lib._unmount(d, self.barcode)
+                unloaded = lib._unmount(d, self.barcode, "unload requested")
             if not unloaded and d.barcode:
-                with lib.changer_lock:
-                    lib.changer.unload(d.cfg.index, d.barcode, lib.home.get(d.barcode))
+                lib._unload(d, d.barcode, "unload requested")
                 d.barcode = None
         finally:
             self.release()
@@ -105,7 +106,7 @@ class Library:
                 d.busy = True
         for d in idle:
             try:
-                self._unmount(d, d.barcode)
+                self._unmount(d, d.barcode, "shutdown")
             except Exception:
                 log.exception("unmount at shutdown failed")
 
@@ -189,33 +190,35 @@ class Library:
                 if counted:
                     self.waiting_recalls -= 1
 
+        why = "write" if writable else "recall" if recall else "maintenance" if not mount else "read"
         try:
             if swap:
                 unloaded = False
                 if old_mounted:
-                    unloaded = self._unmount(d, old_barcode)
+                    unloaded = self._unmount(d, old_barcode, f"drive needed for {barcode}")
                 if old_barcode and not unloaded:
-                    with self.changer_lock:
-                        self.changer.unload(d.cfg.index, old_barcode, self.home.get(old_barcode))
-                with self.changer_lock:
-                    self.changer.load(barcode, d.cfg.index, self.home.get(barcode))
-                log.info("drive %s: loaded %s", d.cfg.index, barcode)
+                    self._unload(d, old_barcode, f"drive needed for {barcode}")
+                self._load(d, barcode, why)
             if not mount:
-                if d.mounted and self._unmount(d, barcode):     # eject_on_unmount put it back: reload
-                    with self.changer_lock:
-                        self.changer.load(barcode, d.cfg.index, self.home.get(barcode))
+                if d.mounted and self._unmount(d, barcode, "needed unmounted"):   # eject_on_unmount: reload
+                    self._load(d, barcode, why)
                     d.barcode = barcode
                 return Lease(self, d, None, writable)
             if format_new:
+                t0 = time.time()
+                logs.tape(barcode, "formatting (mkltfs)", drive=d.cfg.index)
                 self.ltfs.format(d.cfg, barcode)
+                logs.tape(barcode, "formatted in %.0fs", time.time() - t0, drive=d.cfg.index)
             if not d.mounted:
                 t0 = time.time()
                 d.path = self.ltfs.mount(d.cfg, barcode)
                 d.mounted = True
-                log.info("drive %s: mounted %s in %.1fs", d.cfg.index, barcode, time.time() - t0)
+                ro = self.ltfs.readonly(d.path) if d.path else False
+                logs.tape(barcode, "mounted in %.1fs for %s%s", time.time() - t0, why, " (read-only)" if ro else "",
+                          drive=d.cfg.index)
             return Lease(self, d, d.path, writable)
         except Exception as e:
-            log.error("acquire %s failed: %s", barcode, e)
+            logs.tape(barcode, "acquire for %s failed: %s", why, e, drive=d.cfg.index, level=logging.ERROR)
             try:
                 self.refresh_after_error(d)
             finally:
@@ -243,6 +246,7 @@ class Library:
         dst = inv.ie_empty[0]
         with self.changer_lock:
             self.changer.transfer(inv.slots[barcode], dst)
+        logs.tape(barcode, "exported: slot %s -> import/export slot %s", inv.slots[barcode], dst)
         self.refresh_safe()
         return dst
 
@@ -261,6 +265,7 @@ class Library:
         dst = inv.empty_slots[0]
         with self.changer_lock:
             self.changer.transfer(inv.ie[barcode], dst)
+        logs.tape(barcode, "imported: import/export slot %s -> slot %s", inv.ie[barcode], dst)
         self.refresh_safe()
         return dst
 
@@ -275,14 +280,32 @@ class Library:
             log.exception("inventory after error failed")
             d.barcode, d.mounted = None, False
 
-    def _unmount(self, d: DriveState, barcode: Optional[str]) -> bool:
+    def _load(self, d: DriveState, barcode: str, why: str):
+        t0 = time.time()
+        slot = self.home.get(barcode)
+        with self.changer_lock:
+            self.changer.load(barcode, d.cfg.index, slot)
+        logs.tape(barcode, "loaded from slot %s in %.1fs for %s", slot if slot is not None else "?",
+                  time.time() - t0, why, drive=d.cfg.index)
+
+    def _unload(self, d: DriveState, barcode: str, why: str):
+        t0 = time.time()
+        slot = self.home.get(barcode)
+        with self.changer_lock:
+            self.changer.unload(d.cfg.index, barcode, slot)
+        logs.tape(barcode, "unloaded to slot %s in %.1fs (%s)", slot if slot is not None else "?",
+                  time.time() - t0, why, drive=d.cfg.index)
+
+    def _unmount(self, d: DriveState, barcode: Optional[str], why: str = "") -> bool:
         """Unmount (LTFS writes its index and exits). With ltfs_eject_on_unmount the cartridge is
         also moved back to its slot. Returns True if the cartridge was unloaded."""
+        t0 = time.time()
         self.ltfs.unmount(d.cfg)
         d.mounted = False
+        logs.tape(barcode, "unmounted, index written, in %.1fs%s", time.time() - t0, f" ({why})" if why else "",
+                  drive=d.cfg.index)
         if self.cfg.ltfs_eject_on_unmount and barcode:
-            with self.changer_lock:
-                self.changer.unload(d.cfg.index, barcode, self.home.get(barcode))
+            self._unload(d, barcode, "eject on unmount")
             if d.barcode == barcode:
                 d.barcode = None
             return True
@@ -301,8 +324,7 @@ class Library:
             for d in victims:
                 try:
                     bc = d.barcode
-                    self._unmount(d, bc)
-                    log.info("drive %s: unmounted idle %s", d.cfg.index, bc)
+                    self._unmount(d, bc, f"idle for {self.cfg.idle_unmount_s}s")
                 except Exception:
                     log.exception("idle unmount failed")
                 finally:

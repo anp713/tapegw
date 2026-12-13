@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.0 (2026-12-13)
+
+* Log files in `/var/log/tapegw` (`log_dir`), rotated daily, kept 30 days (`log_keep_days`):
+  `tapegw.log` (everything), `tape.log` (history of every cartridge and drive: load, mount and why, format,
+  write and read batches, unmount with the index written, state changes, export/import, maintenance),
+  `commands.log` (every mtx, mkltfs, ltfs, umount, ltfsck and sg_turs command with exit code and run time,
+  output on failure, and the LTFS processes' own messages), `s3-access.log` (one line per S3 request, from
+  versitygw's access log) and `recall.log` (one line per object a client waited for, with cartridge and wait).
+* `tapegw logs [tapegw|tape|commands|s3|recall] [-n N] [-f] [--grep TEXT] [--tape BARCODE]`.
+* Web page: new Logs tab with filter and auto-refresh (`ui_show_logs`, default on). Admin API `GET /logs`.
+
 ## 1.4.1 (2026-12-11)
 
 * The web page header and `tapegw top` show the version tapegw is running. `tapegw status` shows it too and

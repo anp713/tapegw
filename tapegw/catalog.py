@@ -20,6 +20,8 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from .db import INDEXES, open_db, render_tables
 
+from . import logs
+
 log = logging.getLogger("tapegw.catalog")
 
 TAPE_STATES = ("new", "active", "full", "retired", "offsite")
@@ -410,7 +412,10 @@ class Catalog:
     def set_tape_state(self, barcode: str, state: str, note: str = None):
         assert state in TAPE_STATES
         with self.lock:
+            old = self._one("SELECT state FROM tapes WHERE barcode=?", (barcode,))
             self.db.execute("UPDATE tapes SET state=?, note=COALESCE(?,note) WHERE barcode=?", (state, note, barcode))
+        if old is not None and old["state"] != state:
+            logs.tape(barcode, "state %s -> %s%s", old["state"], state, f" ({note})" if note else "")
 
     def promote_new_tape(self, barcode: str):
         """new -> active after its first write. Leaves any state an admin set meanwhile alone."""

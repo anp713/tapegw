@@ -29,6 +29,8 @@ from .catalog import Catalog
 from .config import Config
 from .library import Library, LibraryError
 
+from . import logs
+
 log = logging.getLogger("tapegw.recall")
 
 COPY_BUF = 16 * 1024 * 1024
@@ -52,6 +54,7 @@ class Request:
         self.seq = 0
         self.alts: Dict[str, Tuple[str, int]] = {}    # usable cartridges: barcode -> (path, seq)
         self.speculative = speculative                  # read-ahead: nobody is waiting for it (yet)
+        self.was_readahead = speculative
 
     def done(self, error: Optional[RecallError] = None):
         self.error = error
@@ -177,6 +180,11 @@ class Recaller:
     def _finish(self, req: Request, error: Optional[RecallError] = None):
         if self.inflight.get(req.obj["id"]) is req:
             self.inflight.pop(req.obj["id"], None)
+        if not req.speculative:                          # a client waits: one line in recall.log
+            logs.recall(req.obj, req.barcode, error.code if error else "ok", time.time() - req.created,
+                        readahead=req.was_readahead)
+        elif error is None:
+            logs.recall(req.obj, req.barcode, "readahead", time.time() - req.created)
         req.done(error)
 
     def _cancel(self, reqs: List[Request], why: str):
@@ -290,7 +298,7 @@ class Recaller:
         try:
             lease = self.library.acquire(barcode, recall=True)
         except LibraryError as e:
-            log.error("recall: cannot mount %s: %s", barcode, e)
+            logs.tape(barcode, "cannot mount for recall: %s", e, level=logging.ERROR)
             with self.cond:
                 reqs += self.pending.pop(barcode, [])
                 self._cancel([r for r in reqs if r.speculative], "cartridge could not be mounted")
@@ -333,7 +341,8 @@ class Recaller:
                         self._retry_elsewhere(barcode, [r], "read error")
         finally:
             lease.release()
-        log.info("recalled %d objects (%d read ahead) from %s in %.1fs", served, ahead, barcode, time.time() - t0)
+        logs.tape(barcode, "read %d objects (%d of them read ahead) in %.1fs", served, ahead, time.time() - t0,
+                  drive=lease.drive.cfg.index if getattr(lease, "drive", None) else None)
 
     def _retry_elsewhere(self, barcode: str, reqs: List[Request], why: str):
         with self.cond:

@@ -21,12 +21,12 @@ import re
 import shlex
 import shutil
 import subprocess
-import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
+from . import logs
 from .config import Config, DriveCfg
 
 log = logging.getLogger("tapegw.drivers")
@@ -46,14 +46,12 @@ class Inventory:
     ie_empty: List[int] = field(default_factory=list)
 
 
-def _run(cmd: List[str], timeout: float, what: str) -> str:
-    log.debug("run: %s", " ".join(shlex.quote(c) for c in cmd))
+def _run(cmd: List[str], timeout: float, what: str, quiet: bool = False, show_output: bool = False) -> str:
+    """Run a command (logged to commands.log); DriverError if it fails."""
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise DriverError(f"{what}: timed out after {timeout}s")
-    except FileNotFoundError as e:
-        raise DriverError(f"{what}: {e}")
+        p = logs.run(cmd, timeout, what, quiet=quiet, show_output=show_output)
+    except logs.CommandError as e:
+        raise DriverError(str(e))
     if p.returncode != 0:
         raise DriverError(f"{what}: exit {p.returncode}: {(p.stderr or p.stdout).strip()}")
     return p.stdout
@@ -111,7 +109,7 @@ class MtxChanger(Changer):
             raise DriverError("changer_device must be set for the mtx driver")
 
     def inventory(self) -> Inventory:
-        return parse_mtx_status(_run([self.mtx, "-f", self.dev, "status"], self.timeout, "mtx status"))
+        return parse_mtx_status(_run([self.mtx, "-f", self.dev, "status"], self.timeout, "mtx status", quiet=True))
 
     def load(self, barcode, drive, slot):
         if slot is None:
@@ -137,7 +135,7 @@ class ScriptChanger(Changer):
             raise DriverError("changer_script must be set for the script driver")
 
     def inventory(self) -> Inventory:
-        d = json.loads(_run([self.script, "inventory"], self.timeout, "changer inventory"))
+        d = json.loads(_run([self.script, "inventory"], self.timeout, "changer inventory", quiet=True))
         return Inventory(
             slots={k: int(v) for k, v in d.get("slots", {}).items()},
             drives={int(k): v for k, v in d.get("drives", {}).items()},
@@ -267,7 +265,8 @@ class RealLtfs(Ltfs):
 
     def format(self, drive, barcode):
         log.warning("formatting %s in drive %s with mkltfs", barcode, drive.index)
-        _run(self._fmt(self.cfg.ltfs_format_cmd, drive, barcode), self.cfg.mount_timeout_s, "mkltfs")
+        _run(self._fmt(self.cfg.ltfs_format_cmd, drive, barcode), self.cfg.mount_timeout_s, f"mkltfs {barcode}",
+             show_output=True)
 
     def reformat(self, drive, barcode):
         tpl = self.cfg.ltfs_reformat_cmd
@@ -275,13 +274,16 @@ class RealLtfs(Ltfs):
             parts = self.cfg.ltfs_format_cmd.split(None, 1)
             tpl = parts[0] + " -f " + (parts[1] if len(parts) > 1 else "")
         log.warning("REFORMATTING %s in drive %s (all data on it is lost)", barcode, drive.index)
-        _run(self._fmt(tpl, drive, barcode), self.cfg.mount_timeout_s, "mkltfs (reformat)")
+        _run(self._fmt(tpl, drive, barcode), self.cfg.mount_timeout_s, f"mkltfs (reformat) {barcode}", show_output=True)
 
     def check(self, drive):
         if not self.cfg.ltfs_check_cmd:
             raise DriverError("ltfs_check_cmd is not set")
         cmd = self._fmt(self.cfg.ltfs_check_cmd, drive)
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=self.cfg.mount_timeout_s)
+        try:
+            p = logs.run(cmd, self.cfg.mount_timeout_s, f"ltfsck drive{drive.index}", show_output=True)
+        except logs.CommandError as e:
+            raise DriverError(str(e))
         out = (p.stdout + p.stderr).strip()
         if p.returncode != 0:
             raise DriverError(f"ltfsck exit {p.returncode}: {out[-800:]}")
@@ -295,15 +297,20 @@ class RealLtfs(Ltfs):
         cmd = self._fmt(self.cfg.ready_cmd, drive)
         deadline = time.time() + timeout
         t0 = time.time()
+        polls = 0
         while True:
             try:
-                if subprocess.run(cmd, capture_output=True, timeout=60).returncode == 0:
+                rc = logs.run(cmd, 60, f"ready? drive{drive.index}", quiet=polls > 0).returncode
+                polls += 1
+                if rc == 0:
+                    if polls > 1:
+                        logs.cmd_log.info("ready? drive%s: ready after %.0fs (%d polls)", drive.index,
+                                          time.time() - t0, polls)
                     log.info("drive %s ready after %.0fs", drive.index, time.time() - t0)
                     return
-            except FileNotFoundError:
-                raise DriverError(f"{cmd[0]} not found (install sg3_utils or set ready_cmd)")
-            except subprocess.TimeoutExpired:
-                pass
+            except logs.CommandError as e:
+                if "timed out" not in str(e):
+                    raise DriverError(f"{cmd[0]} not found (install sg3_utils or set ready_cmd)")
             if time.time() > deadline:
                 raise DriverError(f"drive {drive.index} not ready after {timeout}s")
             time.sleep(30)
@@ -312,21 +319,30 @@ class RealLtfs(Ltfs):
         mp = drive.mountpoint
         os.makedirs(mp, exist_ok=True)
         fg = self.cfg.ltfs_foreground
-        errf = tempfile.TemporaryFile()
-        proc = subprocess.Popen(self._fmt(self.cfg.ltfs_mount_cmd, drive, barcode),
-                                stdout=subprocess.DEVNULL, stderr=errf)
+        cmd = self._fmt(self.cfg.ltfs_mount_cmd, drive, barcode)
+        logs.cmd_log.info("ltfs mount %s drive%s: %s", barcode, drive.index, logs._q(cmd))
+        t0 = time.time()
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        except OSError as e:
+            logs.cmd_log.error("ltfs mount %s: cannot run: %s", barcode, e)
+            raise DriverError(f"cannot start ltfs: {e}")
+        errf = logs.ProcessLog(f"ltfs drive{drive.index} {barcode}", proc.stdout)
         deadline = time.time() + self.cfg.mount_timeout_s
         while True:
             rc = proc.poll()
             if rc is not None and (fg or rc != 0):     # foreground: any exit is a failure
-                errf.seek(0)
-                raise DriverError(f"ltfs exited {rc} mounting {barcode}: "
-                                  f"{errf.read().decode(errors='replace').strip()[-500:]}")
+                time.sleep(0.2)                         # let the pump catch the last lines
+                logs.cmd_log.warning("ltfs mount %s: exit %s after %.1fs", barcode, rc, time.time() - t0)
+                raise DriverError(f"ltfs exited {rc} mounting {barcode}: {errf.text()[-500:]}")
             if os.path.ismount(mp):
+                logs.cmd_log.info("ltfs mount %s drive%s: mounted on %s after %.1fs", barcode, drive.index, mp,
+                                  time.time() - t0)
                 break
             if time.time() > deadline:
                 if rc is None:
                     proc.kill()
+                logs.cmd_log.error("ltfs mount %s: TIMEOUT after %ss", barcode, self.cfg.mount_timeout_s)
                 raise DriverError(f"ltfs mount of {barcode} timed out after {self.cfg.mount_timeout_s}s")
             time.sleep(1)
         self.procs[drive.index] = (proc if fg else None, errf)
@@ -335,8 +351,8 @@ class RealLtfs(Ltfs):
     def _daemon_running(self, drive) -> bool:
         pat = rf"(^|/)ltfs .*{re.escape(drive.mountpoint)}( |$)"
         try:
-            return subprocess.run(["pgrep", "-f", pat], capture_output=True).returncode == 0
-        except FileNotFoundError:
+            return logs.run(["pgrep", "-f", pat], 30, "pgrep ltfs", quiet=True).returncode == 0
+        except logs.CommandError:
             raise DriverError("pgrep not found; install procps or run ltfs in the foreground (ltfs_foreground = true)")
 
     def unmount(self, drive):
@@ -346,26 +362,35 @@ class RealLtfs(Ltfs):
         proc, errf = entry
         # `umount` returns BEFORE LTFS has finished writing the index. The tape is only consistent
         # (and may only be unloaded) once the ltfs process has exited.
-        _run(self._fmt(self.cfg.ltfs_umount_cmd, drive), self.cfg.umount_timeout_s, "umount")
+        t0 = time.time()
+        _run(self._fmt(self.cfg.ltfs_umount_cmd, drive), self.cfg.umount_timeout_s, f"umount drive{drive.index}")
         if proc is not None:
             try:
                 rc = proc.wait(timeout=self.cfg.umount_timeout_s)
             except subprocess.TimeoutExpired:
+                logs.cmd_log.error("ltfs drive%s: did not exit %ss after unmount", drive.index, self.cfg.umount_timeout_s)
                 raise DriverError(f"ltfs on drive {drive.index} did not exit after unmount")
+            time.sleep(0.2)
             if rc != 0:
-                errf.seek(0)
-                raise DriverError(f"ltfs exited {rc} on unmount: {errf.read().decode(errors='replace').strip()[-500:]}")
+                logs.cmd_log.warning("ltfs drive%s: exit %s after unmount", drive.index, rc)
+                raise DriverError(f"ltfs exited {rc} on unmount: {errf.text()[-500:]}")
         else:
             deadline = time.time() + self.cfg.umount_timeout_s
             while self._daemon_running(drive):
                 if time.time() > deadline:
+                    logs.cmd_log.error("ltfs drive%s: still running %ss after unmount", drive.index,
+                                       self.cfg.umount_timeout_s)
                     raise DriverError(f"ltfs on drive {drive.index} still running after unmount")
                 time.sleep(1)
+        logs.cmd_log.info("ltfs drive%s: index written, ltfs exited %.1fs after unmount", drive.index, time.time() - t0)
 
     def cleanup(self, drive):
         if os.path.ismount(drive.mountpoint):
             log.warning("stale mount on %s, unmounting", drive.mountpoint)
-            subprocess.run(["fusermount", "-u", "-z", drive.mountpoint], capture_output=True)
+            try:
+                logs.run(["fusermount", "-u", "-z", drive.mountpoint], 60, f"fusermount drive{drive.index}")
+            except logs.CommandError:
+                pass
 
 
 class FakeLtfs(Ltfs):

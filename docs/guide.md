@@ -41,6 +41,7 @@ Download the release archive (`tapegw-<version>.tar.gz`, with the prebuilt versi
    - [Restoring](#restoring)
 5. [Daily operation](#daily-operation)
    - [Monitoring](#monitoring)
+   - [Logs](#logs)
    - [Routine](#routine)
    - [Cartridge maintenance](#cartridge-maintenance)
    - [Offsite copies](#offsite-copies)
@@ -142,7 +143,7 @@ tapegw is operated in three ways, all on the same data:
 
 - **Command line** (`tapegw`): status, file listing with tape location, flush to tape, restore from tape, cartridge and bucket administration, catalog tools, job list.
 - **Terminal monitor** (`tapegw top`): a full-screen live view of cache, queue, drives and running jobs in an ssh session.
-- **Web page** with the tabs Overview, Files and Maintenance: monitoring, browsing files and folders with their cartridges, restore from tape and maintenance jobs. Port 8335 is for monitoring, with restore and maintenance switched on by setting; the admin port 8334 (localhost only) always has every action.
+- **Web page** with the tabs Overview, Files, Maintenance and Logs: monitoring, browsing files and folders with their cartridges, restore from tape and maintenance jobs. Port 8335 is for monitoring, with restore and maintenance switched on by setting; the admin port 8334 (localhost only) always has every action.
 
 The tape devices are managed from the same tools, on the command line (`tapegw tapes …`) and in the Maintenance tab:
 
@@ -298,7 +299,7 @@ ss -ltnp | grep 8333                 # python3.11 = built-in, versitygw = versit
 | --- | --- |
 | Gateway server | `tapegw`, Rocky Linux 9.4, Python 3.11 |
 | Address for clients | `tapegw.example.org` (DNS name of the server) |
-| Software | tapegw 1.4.1 (tar archive, `install.sh`): tapegw, versitygw (commit 5c08868) and the plugin |
+| Software | tapegw 1.5.0 (tar archive, `install.sh`): tapegw, versitygw (commit 5c08868) and the plugin |
 | Catalog | PostgreSQL 13, database `tapegw`, owner `root`, socket `/run/postgresql` |
 | Tape software | LTFS 2.4.9.1, open source, built from source |
 | Library | Quantum Scalar i6000, firmware 841Q, own partition for tapegw |
@@ -325,7 +326,7 @@ ss -ltnp | grep 8333                 # python3.11 = built-in, versitygw = versit
 | `tapegw catalog info / migrate` | which database holds the catalog; move an SQLite catalog to PostgreSQL |
 | `tapegw bucket rename` | rename a bucket |
 | `tapegw flush` | write everything waiting to tape now |
-| `journalctl -u tapegw` | the log of tapegw and versitygw |
+| `journalctl -u tapegw`, `tapegw logs` | the logs of tapegw and versitygw; log files in `/var/log/tapegw` |
 
 ## Quick installation
 
@@ -334,7 +335,7 @@ Ten steps take a prepared server to a first object on two LTO-9 cartridges. They
 1. Check the hardware: `lsscsi -g | grep -E 'ULTRIUM-TD9|mediumx'` lists both LTO-9 drives and the changer.
 2. Install packages: on Rocky/RHEL 9 `dnf install -y python3.11 python3.11-psycopg2 mtx sg3_utils lsscsi fuse`; on other distributions `./install.sh --deps` in step 4 installs the equivalents.
 3. Build LTFS: `./ltfs_build.sh`; the last lines list the drives under "Tape Device list".
-4. Install tapegw: `tar xzf tapegw-1.4.1.tar.gz -C /root/src`, then `cd /root/src/tapegw-1.4.1 && ./install.sh`.
+4. Install tapegw: `tar xzf tapegw-1.5.0.tar.gz -C /root/src`, then `cd /root/src/tapegw-1.5.0 && ./install.sh`.
 5. Create the catalog database: `sudo -u postgres createuser root` and `sudo -u postgres createdb -O root -E UTF8 -T template0 tapegw`.
 6. Create the config: copy `/etc/tapegw/tapegw.example.toml` to `/etc/tapegw/tapegw.toml` and set the values in the configuration table (detailed guide, step 8).
 7. Start: `systemctl enable --now tapegw`; `tapegw status` shows the catalog and `S3 (versitygw) … running`.
@@ -400,14 +401,14 @@ The LTFS layer was proven on 4 December 2026 with LTO-7 (format, mount, write, e
 tapegw comes as a tar archive with an installer that works on any Linux distribution with systemd and Python 3.11 or newer. It needs no compiler and no Go: versitygw and the plugin are included prebuilt (x86\_64, glibc 2.34 or newer, as on RHEL/Rocky/Alma 9, Debian 12 and Ubuntu 22.04 and newer). On other systems `/opt/tapegw/deploy/build_versitygw.sh` builds them from source, or tapegw runs with its own S3 server.
 
 ```
-mkdir -p /root/src && tar xzf tapegw-1.4.1.tar.gz -C /root/src
-cd /root/src/tapegw-1.4.1
+mkdir -p /root/src && tar xzf tapegw-1.5.0.tar.gz -C /root/src
+cd /root/src/tapegw-1.5.0
 ./install.sh            # add --deps to install the OS packages as well
 ```
 
 `install.sh` puts the program in `/opt/tapegw`, versitygw and the plugin in `/opt/tapegw/libexec`, the command in `/usr/local/bin/tapegw`, the service in `/etc/systemd/system/tapegw.service` and the example config in `/etc/tapegw/tapegw.example.toml`. It finds the newest Python 3.11+ itself (or takes `--python PATH`), restores SELinux labels where SELinux is active, creates `/etc/tapegw/tapegw.toml` only once, and never restarts a running tapegw, because a restart unmounts the cartridges. `/opt/tapegw/uninstall.sh` removes the program again and keeps config, catalog and cache.
 
-Check: `tapegw --help` lists the commands; `tapegw --version` (or `cat /opt/tapegw/VERSION`) shows 1.4.1. The version that is actually running is in the web page header, in the title line of `tapegw top` and in the first line of `tapegw status`; after an update `tapegw status` warns until tapegw has been restarted. If bash still runs an older `tapegw` from another path, run `hash -r`. Moving from the earlier RPM installation: `./deploy/migrate_rpm_to_tar.sh` from the unpacked archive (stops tapegw, removes the RPM, installs, fixes the paths in `tapegw.toml`, starts tapegw).
+Check: `tapegw --help` lists the commands; `tapegw --version` (or `cat /opt/tapegw/VERSION`) shows 1.5.0. The version that is actually running is in the web page header, in the title line of `tapegw top` and in the first line of `tapegw status`; after an update `tapegw status` warns until tapegw has been restarted. If bash still runs an older `tapegw` from another path, run `hash -r`. Moving from the earlier RPM installation: `./deploy/migrate_rpm_to_tar.sh` from the unpacked archive (stops tapegw, removes the RPM, installs, fixes the paths in `tapegw.toml`, starts tapegw).
 
 ### 6. Catalog database
 
@@ -629,11 +630,40 @@ The web page at `http://tapegw.example.org:8335/` shows everything an operator n
 | Web page, **Overview** | stored data, disk cache, data waiting for tape, recalls, both drives, throughput, alerts, maintenance jobs, cartridge grid and table |
 | Web page, **Files** | buckets and folders, each file's size and location (cache + tape, tape only, cache only), restore buttons |
 | Web page, **Maintenance** | every cartridge with the actions that fit its state, offsite safety, job progress |
+| Web page, **Logs** | the log files below, with a filter (barcode, bucket, key, error) and refresh every 5 s |
 | `tapegw top` | full-screen terminal view; keys: `q` quit, arrows scroll, `s` sort, `r` reverse, `+`/`-` interval, `f` flush |
 | `tapegw status`, `tapegw tapes list`, `tapegw jobs` | one-time summaries |
-| `journalctl -u tapegw -f` | the log |
+| `tapegw logs`, `journalctl -u tapegw -f` | the logs (see [Logs](#logs)) |
 
 On port 8335, restore and maintenance actions work only with `ui_allow_restore` and `ui_allow_maintenance` set; everyone with the `ui_user` login can then use them. The admin port 8334 (localhost) always allows them.
+
+### Logs
+
+tapegw writes five log files to `/var/log/tapegw` (setting `log_dir`). They rotate at midnight and are kept for 30 days (`log_keep_days`).
+
+| File | `tapegw logs …` | What it holds |
+| --- | --- | --- |
+| `tapegw.log` | `tapegw` (default) | everything tapegw logs, the same as `journalctl -u tapegw` |
+| `tape.log` | `tape` | the history of every cartridge and drive: loaded from slot, mounted (and why: write, recall, maintenance), formatted, written (objects, size, MB/s, copy set), read for clients (how many read ahead), unmounted with the index written, unloaded, state changes (new → active → full, retired, offsite), export and import, maintenance jobs, errors |
+| `commands.log` | `commands` | every command tapegw runs on the library and drives: `mtx load/unload/transfer`, `mkltfs`, `ltfs`, `umount`, `ltfsck`, `sg_turs`, with exit code and run time; on failure also the command's output. The LTFS processes' own messages (`LTFS11031I Volume mounted …`) appear here too, LTFS errors and warnings as WARNING. Routine polls (`mtx status`, the drive-ready check during calibration) only appear when they fail or are slow, or with `--log-level debug` |
+| `s3-access.log` | `s3` | one line per S3 request from versitygw, in the AWS server access log format: bucket, time, client IP, access key ID, operation (`s3_GetObject`, `s3_PutObject` …), key, status, bytes, time taken. Secrets and signatures are never logged |
+| `recall.log` | `recall` | one line per object a client had to wait for while it was read from tape: result (`ok` or the S3 error), bucket, key, size, cartridge, waiting time; files brought in by [read-ahead](#many-files-at-once-recall-batching) are marked `readahead` |
+
+Examples:
+
+```
+tapegw logs tape --tape 011216        # everything that happened to cartridge 011216
+tapegw logs commands -n 100           # the last 100 library and LTFS commands
+tapegw logs recall -f                 # follow what clients are waiting for
+tapegw logs s3 --grep s3_GetObject    # S3 reads
+tapegw logs tapegw --grep ERROR       # errors only
+```
+
+The web page's **Logs** tab shows the same files. On port 8335 it can be switched off with `ui_show_logs = false`, because the S3 log shows client IPs and access key IDs.
+
+![Web page, Logs tab](images/webui-logs.png)
+
+In a support case, collect the last day of all files: `tar czf tapegw-logs.tar.gz /var/log/tapegw`.
 
 ### Routine
 
@@ -928,6 +958,7 @@ tapegw restarts versitygw by itself, waiting up to 30 seconds between attempts; 
 | `/run/tapegw/backend.sock` | socket between the plugin and tapegw (root only) |
 | `/data/tapegw-cache` | disk cache |
 | `/mnt/ltfs/drive0`, `/mnt/ltfs/drive1` | LTFS mount points while a cartridge is loaded |
+| `/var/log/tapegw` | log files: tapegw, tape, commands, s3-access, recall (see [Logs](#logs)) |
 | `/root/tapegw-pre-rpm` | files of the first hand-installed setup; can be deleted |
 
 ### Devices
@@ -952,7 +983,7 @@ tapegw restarts versitygw by itself, waiting up to 30 seconds between attempts; 
 
 | Part | Version |
 | --- | --- |
-| tapegw | 1.4.1, tar archive with `install.sh` |
+| tapegw | 1.5.0, tar archive with `install.sh` |
 | versitygw | commit 5c08868 (4 December 2026), Go 1.26.0, built with `-tags noasm` |
 | PostgreSQL | 13.16 (Rocky 9); Python driver `python3.11-psycopg2` 2.9.3 |
 | LTFS | 2.4.9.1, open source |
@@ -983,7 +1014,7 @@ The IBM `lin_tape` driver and IBM's packaged LTFS are not needed.
 
 | Part | Source | License |
 | --- | --- | --- |
-| tapegw (catalog, cache, tape writer, recall, maintenance, web page, CLI) | written for this project in Python 3.11, standard library only; source archive `tapegw-1.4.1.tar.gz`, installed in `/opt/tapegw/tapegw` | own code |
+| tapegw (catalog, cache, tape writer, recall, maintenance, web page, CLI) | written for this project in Python 3.11, standard library only; source archive `tapegw-1.5.0.tar.gz`, installed in `/opt/tapegw/tapegw` | own code |
 | tapegw's own S3 server (`s3_frontend = "builtin"`) | `tapegw/s3server.py` and `tapegw/s3auth.py` in the same archive; written for tapegw from Amazon's public [S3 API reference](https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html) and [Signature Version 4](https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-authenticating-requests.html) documentation; no code copied from other S3 projects | own code |
 | versitygw (`s3_frontend = "versitygw"`) | [github.com/versity/versitygw](https://github.com/versity/versitygw), commit 5c08868, shipped prebuilt in the archive (vendor/); licence files in `/opt/tapegw/licenses/` | Apache-2.0 |
 | tapegw plugin for versitygw | Go source in `versitygw-plugin/` of the source archive and in `/opt/tapegw/versitygw-plugin` | own code |

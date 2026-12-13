@@ -48,6 +48,9 @@ class Config:
     versitygw_args: List[str] = field(default_factory=list)   # extra options, e.g. ["--iam-dir", "/etc/tapegw/iam"]
     versitygw_fsync: bool = True              # fsync each upload before it is acknowledged
     versitygw_request_log: bool = False       # one log line per S3 request in tapegw's log (busy with Starfish)
+    log_dir: str = "/var/log/tapegw"          # log files (tapegw, tape, commands, s3-access, recall); "" = journal only
+    log_keep_days: int = 30                   # rotated daily; this many old files are kept
+    s3_access_log: bool = True                # versitygw's per-request access log -> <log_dir>/s3-access.log
     listen: str = "0.0.0.0:8333"
     admin_listen: str = "127.0.0.1:8334"      # unauthenticated: keep on loopback
     ui_listen: str = ""                       # optional read-only monitoring page (no flush/add), e.g. "0.0.0.0:8335"
@@ -55,6 +58,7 @@ class Config:
     ui_password: str = ""
     ui_allow_restore: bool = False            # allow the "Restore from tape" button on the ui_listen port
     ui_allow_maintenance: bool = False        # allow cartridge maintenance (verify, export, reformat, ...) on the ui_listen port
+    ui_show_logs: bool = True                 # Logs tab on the monitoring page (the S3 log has client IPs and access key IDs)
     region: str = "us-east-1"
     access_key: str = ""                      # empty access_key/secret_key = auth disabled (dev only!)
     secret_key: str = ""

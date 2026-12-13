@@ -1,0 +1,176 @@
+"""Log files: tape history, commands, S3 access, recalls; tapegw logs / admin /logs."""
+import json
+import logging
+import os
+import sys
+import urllib.request
+
+import pytest
+
+from tapegw import logs
+from tapegw.config import Config
+from tapegw.supervisor import ACCESS_LINE
+
+from test_e2e import KiB, blob, eject_all, flush_and_wait, make_gw, wait_for  # noqa: F401  (fixture)
+
+
+@pytest.fixture
+def logdir(tmp_path):
+    d = tmp_path / "logs"
+    logs.setup(Config(log_dir=str(d)), logging.INFO)
+    yield d
+    logs.close()
+
+
+def _read(d, name):
+    for h in logging.getLogger("tapegw").handlers + logs.tape_log.handlers + logs.cmd_log.handlers + \
+            logs.s3_log.handlers + logs.recall_log.handlers:
+        h.flush()
+    p = d / logs.LOG_FILES[name]
+    return p.read_text() if p.exists() else ""
+
+
+def test_commands_are_logged_with_exit_code_time_and_output_on_failure(logdir):
+    p = logs.run([sys.executable, "-c", "print('hello')"], 30, "say hello")
+    assert p.returncode == 0
+    p = logs.run([sys.executable, "-c", "import sys; print('LTFS11006E no tape', file=sys.stderr); sys.exit(3)"],
+                 30, "mkltfs TEST01L9")
+    assert p.returncode == 3
+    logs.run([sys.executable, "-c", "pass"], 30, "mtx status", quiet=True)
+    text = _read(logdir, "commands")
+    assert "INFO say hello: exit 0 in" in text and "hello" in text
+    assert "WARNING mkltfs TEST01L9: exit 3 in" in text
+    assert "err| LTFS11006E no tape" in text
+    assert "mtx status" not in text, "routine polls only at DEBUG"
+    with pytest.raises(logs.CommandError):
+        logs.run(["/nonexistent/mtx"], 5, "mtx load")
+    assert "mtx load: cannot run" in _read(logdir, "commands")
+
+
+def test_ltfs_process_output_is_pumped_with_levels(logdir):
+    import subprocess
+    proc = subprocess.Popen([sys.executable, "-c",
+                             "print('LTFS11031I Volume mounted successfully'); print('LTFS12016E Error on drive')"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    pl = logs.ProcessLog("ltfs drive0 TEST01L9", proc.stdout)
+    proc.wait()
+    wait_for(lambda: len(pl.tail) == 2, msg="pump")
+    text = _read(logdir, "commands")
+    assert "INFO ltfs drive0 TEST01L9| LTFS11031I Volume mounted" in text
+    assert "WARNING ltfs drive0 TEST01L9| LTFS12016E" in text
+    assert "LTFS12016E" in pl.text()
+
+
+def test_tape_history_recalls_and_s3_requests_end_to_end(make_gw, logdir):
+    gw = make_gw()
+    c = gw.client
+    c.request("PUT", "/lgb")
+    data = blob(40 * KiB, 3)
+    assert c.put("lgb", "dir/one file.bin", data)[0] == 200
+    flush_and_wait(gw)
+    gw.cache.evict_to(0)
+    eject_all(gw)
+    st, _, body = c.get("lgb", "dir/one file.bin")
+    assert st == 200 and body == data
+    wait_for(lambda: " read 1 objects" in _read(logdir, "tape"), msg="read line in tape.log")
+    tape = _read(logdir, "tape")
+    for want in ("loaded from slot", "mounted in", "for write", "wrote 1 objects", "copy set",
+                 "unmounted, index written", "for recall", "read 1 objects"):
+        assert want in tape, want
+    rec = _read(logdir, "recall")
+    assert 'ok "lgb" "dir/one file.bin" size=40960 tape=TAPE0' in rec
+    s3 = _read(logdir, "s3")
+    assert '"GET /lgb/dir/one%20file.bin" 200' in s3 or '"GET /lgb/dir/one file.bin" 200' in s3
+    everything = _read(logdir, "tapegw")
+    assert "wrote 1 objects" in everything, "tape history is also in tapegw.log"
+    assert "mtx" not in everything and "| " not in everything, "commands stay in commands.log"
+
+
+def test_state_changes_are_in_the_tape_history(make_gw, logdir):
+    gw = make_gw()
+    gw.catalog.set_tape_state("TAPE03L9", "retired", "worn")
+    gw.catalog.set_tape_state("TAPE03L9", "retired")
+    tape = _read(logdir, "tape")
+    assert "TAPE03L9 state new -> retired (worn)" in tape
+    assert tape.count("TAPE03L9 state") == 1, "no line when nothing changes"
+
+
+def test_read_tail_with_grep_and_rotated_files(tmp_path):
+    p = tmp_path / "tape.log"
+    (tmp_path / "tape.log.2026-12-11").write_text("".join(f"old {i} 011216\n" for i in range(5)))
+    (tmp_path / "tape.log.2026-12-12").write_text("".join(f"mid {i} 011217\n" for i in range(5)))
+    p.write_text("".join(f"new {i} 011216\n" for i in range(3)))
+    assert logs.read_tail(str(p), 4) == ["mid 4 011217", "new 0 011216", "new 1 011216", "new 2 011216"]
+    assert logs.read_tail(str(p), 5, "011216") == ["old 3 011216", "old 4 011216", "new 0 011216",
+                                                   "new 1 011216", "new 2 011216"]
+
+
+def test_versitygw_access_lines_are_recognised():
+    line = ("- starfish [13/December/2026:16:31:43 +0100] 10.1.2.3 - S52WZU6XC0JFWWIB s3_GetObject "
+            "dir/a /starfish/dir/a 200 - 5 5 12 12 - aws-cli/2 - x SigV4 - AuthHeader tapegw.example.org - - Yes")
+    assert ACCESS_LINE.match(line)
+    assert not ACCESS_LINE.match("versitygw started")
+    assert not ACCESS_LINE.match("initializing S3 access logs with 'stdout' file")
+
+
+def test_admin_logs_endpoint(make_gw, logdir):
+    gw = make_gw(log_dir=str(logdir))
+    logs.tape("TAPE01L9", "test line %d", 42, drive=0)
+    _read(logdir, "tape")
+    url = f"http://127.0.0.1:{gw.admin_port}/logs?name=tape&lines=10&grep=TAPE01L9"
+    r = json.load(urllib.request.urlopen(url))
+    assert r["file"].endswith("tape.log")
+    assert any("TAPE01L9 drive0 test line 42" in ln for ln in r["lines"])
+    with pytest.raises(urllib.error.HTTPError):
+        urllib.request.urlopen(f"http://127.0.0.1:{gw.admin_port}/logs?name=../../etc/passwd")
+
+
+@pytest.mark.skipif(not (os.environ.get("VGW_BIN") and os.environ.get("VGW_PLUGIN")), reason="set VGW_BIN and VGW_PLUGIN")
+def test_versitygw_access_log_reaches_s3_access_log(tmp_path, logdir):
+    """The supervisor starts versitygw with --access-log stdout and files its lines under s3-access.log."""
+    import socket
+    import tempfile
+    import time
+    from tapegw.config import DriveCfg
+    from tapegw.gateway import Gateway
+    from tapegw.s3server import start_servers
+    from tapegw.supervisor import VersityGW
+    from test_e2e import AK, SK, MiB, Client
+    from test_versitygw_plugin import free_port
+    sockdir = tempfile.mkdtemp(prefix="tgw", dir="/tmp")
+    port = free_port()
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    cfg = Config(s3_frontend="versitygw", backend_socket=os.path.join(sockdir, "b.sock"), admin_listen="127.0.0.1:0",
+                 listen=f"127.0.0.1:{port}", access_key=AK, secret_key=SK, region="us-east-1",
+                 versitygw_bin=os.environ["VGW_BIN"], versitygw_plugin=os.environ["VGW_PLUGIN"],
+                 state_dir=str(tmp_path / "state"), fake_root=str(fake), changer_driver="fake", ltfs_driver="fake",
+                 fake_tapes=["TAPE01L9"], fake_tape_capacity=64 * MiB, tape_capacity_bytes=64 * MiB,
+                 batch_min_bytes=10**12, batch_max_age_s=10**6, cache_max_bytes=256 * MiB,
+                 drives=[DriveCfg(0, "/dev/null0", str(tmp_path / "mnt0"))], log_dir=str(logdir))
+    gw = Gateway(cfg)
+    gw.start()
+    backend, admin = start_servers(gw)
+    v = VersityGW(cfg)
+    v.start()
+    try:
+        end = time.time() + 30
+        while time.time() < end:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        c = Client(port)
+        assert c.request("PUT", "/acclog")[0] == 200
+        assert c.put("acclog", "x/y.txt", b"hello")[0] == 200
+        wait_for(lambda: "s3_PutObject" in _read(logdir, "s3"), msg="access line")
+        s3 = _read(logdir, "s3")
+        assert "acclog" in s3 and "x/y.txt" in s3 and " 200 " in s3
+        assert "s3_PutObject" not in _read(logdir, "tapegw"), "access lines are not in tapegw.log"
+    finally:
+        v.stop()
+        backend.shutdown()
+        backend.server_close()
+        admin.shutdown()
+        gw.stop()

@@ -20,6 +20,8 @@ from typing import Dict, List, Optional
 
 from .library import LibraryError
 
+from . import logs
+
 log = logging.getLogger("tapegw.maint")
 
 COPY_BUF = 16 * 1024 * 1024
@@ -167,7 +169,7 @@ class Maintenance:
 
     def _run(self, job: Job):
         job.state, job.started = "running", time.time()
-        log.info("maintenance %s %s started (%s)", job.action, job.barcode, job.id)
+        logs.tape(job.barcode, "maintenance %s started (job %s)", job.action, job.id)
         try:
             getattr(self, "_do_" + job.action)(job)
             job.state = "done" if not job.errors else "failed"
@@ -177,7 +179,8 @@ class Maintenance:
             log.exception("maintenance %s %s crashed", job.action, job.barcode)
             job.state, job.message = "failed", f"internal error: {e}"
         job.finished = time.time()
-        log.info("maintenance %s %s %s: %s", job.action, job.barcode, job.state, job.message)
+        logs.tape(job.barcode, "maintenance %s %s after %.0fs: %s", job.action, job.state, job.finished - job.started,
+                  job.message, level=logging.INFO if job.state == "done" else logging.WARNING)
 
     def _trim(self):
         if len(self.jobs) <= MAX_JOBS:

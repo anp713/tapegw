@@ -23,7 +23,7 @@ def test_command_and_environment_come_from_tapegw_toml(tmp_path):
                  access_key="pilot", secret_key="s3cr3t", tls_cert="/c.crt", tls_key="/c.key",
                  versitygw_args=["--iam-dir", "/etc/tapegw/iam"], versitygw_fsync=False)
     v = VersityGW(cfg)
-    assert v.command() == ["/x/versitygw", "--cert", "/c.crt", "--key", "/c.key", "--quiet", "--iam-dir", "/etc/tapegw/iam",
+    assert v.command() == ["/x/versitygw", "--cert", "/c.crt", "--key", "/c.key", "--quiet", "--access-log", "stdout", "--iam-dir", "/etc/tapegw/iam",
                            "plugin", "-c", os.path.join(str(tmp_path), "versitygw-plugin.conf"), "/x/tapegw.so"]
     env = v.environment()
     assert env["ROOT_ACCESS_KEY"] == "pilot" and env["ROOT_SECRET_KEY"] == "s3cr3t"

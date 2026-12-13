@@ -10,11 +10,17 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import signal
 import subprocess
 import threading
 import time
 from typing import Optional
+
+from . import logs
+
+# versitygw access log line (AWS server access log format): "<owner> <bucket> [13/December/2026:16:31:43 +0100] ..."
+ACCESS_LINE = re.compile(r"^\S+ \S+ \[\d{1,2}/\w+/\d{4}:\d\d:\d\d:\d\d [+-]\d{4}\] ")
 
 log = logging.getLogger("tapegw.versitygw")
 
@@ -51,6 +57,8 @@ class VersityGW:
                 args += ["--key", c.tls_key]
         if not c.versitygw_request_log:
             args.append("--quiet")
+        if c.s3_access_log and "--access-log" not in c.versitygw_args:
+            args += ["--access-log", "stdout"]          # read back by _pump -> s3-access.log
         args += list(c.versitygw_args)
         args += ["plugin", "-c", self.plugin_config_path(), c.versitygw_plugin]
         return args
@@ -92,7 +100,9 @@ class VersityGW:
     def _pump(proc):
         for raw in proc.stdout:
             line = raw.decode(errors="replace").rstrip()
-            if line and not set(line) <= set("─│┌┐└┘ "):     # drop the banner frame
+            if ACCESS_LINE.match(line):
+                logs.s3_access(line)
+            elif line and not set(line) <= set("─│┌┐└┘ "):     # drop the banner frame
                 log.info("%s", line.strip("│ ").strip())
 
     def _loop(self):
