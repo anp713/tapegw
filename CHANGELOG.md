@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.1 (2026-12-13)
+
+* Rotated log files are compressed with gzip (`tape.log.2026-12-12.gz`) and kept for 10 years
+  (`log_keep_days = 3650`, was 30). Uncompressed files left from 1.5.0 are compressed at start.
+* `tapegw logs --days N` (default 30, 0 = all) and a period selector in the Logs tab limit how far back a
+  search reads the compressed files.
+
 ## 1.5.0 (2026-12-13)
 
 * Log files in `/var/log/tapegw` (`log_dir`), rotated daily, kept 30 days (`log_keep_days`):

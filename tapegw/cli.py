@@ -419,7 +419,7 @@ def cmd_logs(args):
     if not os.path.exists(path):
         sys.exit(f"{path} does not exist (yet)")
     grep = args.tape or args.grep or ""
-    for line in logs.read_tail(path, args.lines, grep):
+    for line in logs.read_tail(path, args.lines, grep, args.days):
         print(line)
     if not args.follow:
         return
@@ -489,6 +489,8 @@ def main(argv=None):
     lg.add_argument("-f", "--follow", action="store_true", help="keep showing new lines (Ctrl+C stops)")
     lg.add_argument("--grep", help="only lines containing this text")
     lg.add_argument("--tape", metavar="BARCODE", help="only lines about this cartridge")
+    lg.add_argument("--days", type=int, default=30,
+                    help="look back at most this many days in the rotated .gz files (default 30; 0 = all, 10 years)")
     lg.set_defaults(fn=cmd_logs)
     tp = sub.add_parser("top", help="full-screen terminal monitor (q quits)")
     tp.add_argument("-n", "--interval", type=float, default=2.0, help="refresh interval in seconds")

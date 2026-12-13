@@ -174,3 +174,54 @@ def test_versitygw_access_log_reaches_s3_access_log(tmp_path, logdir):
         backend.server_close()
         admin.shutdown()
         gw.stop()
+
+
+def test_rotated_files_are_gzipped_and_expire_after_keep_days(tmp_path):
+    import gzip
+    import time
+    path = str(tmp_path / "tape.log")
+    h = logs.GzipTimedRotatingFileHandler(path, keep_days=3650)
+    h.setFormatter(logging.Formatter("%(message)s"))
+    rec = lambda m: logging.LogRecord("t", logging.INFO, __file__, 1, m, None, None)   # noqa: E731
+    h.emit(rec("yesterday 011216"))
+    h.doRollover()
+    h.emit(rec("today 011217"))
+    h.flush()
+    wait_for(lambda: any(f.endswith(".gz") for f in os.listdir(tmp_path)), msg="gzip")
+    gz = [f for f in os.listdir(tmp_path) if f.endswith(".gz")][0]
+    assert gz.startswith("tape.log.20") and not os.path.exists(str(tmp_path / gz[:-3]))
+    assert gzip.open(tmp_path / gz, "rt").read() == "yesterday 011216\n"
+    assert logs.read_tail(path, 10) == ["yesterday 011216", "today 011217"]
+    assert logs.read_tail(path, 10, "011216") == ["yesterday 011216"]
+    # ten years and a day ago: deleted; nine years ago: kept
+    old = time.strftime("%Y-%m-%d", time.localtime(time.time() - 3651 * 86400))
+    keep = time.strftime("%Y-%m-%d", time.localtime(time.time() - 9 * 365 * 86400))
+    for day in (old, keep):
+        with gzip.open(tmp_path / f"tape.log.{day}.gz", "wt") as f:
+            f.write(day + "\n")
+    h.expire()
+    assert not (tmp_path / f"tape.log.{old}.gz").exists()
+    assert (tmp_path / f"tape.log.{keep}.gz").exists()
+    h.close()
+
+
+def test_uncompressed_leftovers_are_compressed_at_start(tmp_path):
+    (tmp_path / "commands.log.2026-12-12").write_text("left over from 1.5.0\n")
+    (tmp_path / "commands.log.2026-12-12.gz.tmp").write_text("junk")
+    logs.compress_leftovers(str(tmp_path))
+    wait_for(lambda: (tmp_path / "commands.log.2026-12-12.gz").exists() and
+             not (tmp_path / "commands.log.2026-12-12").exists(), msg="leftover compressed")
+    assert logs.read_tail(str(tmp_path / "commands.log"), 5) == ["left over from 1.5.0"]
+
+
+def test_read_tail_days_limits_how_far_back(tmp_path):
+    import gzip
+    import time
+    p = tmp_path / "s3-access.log"
+    p.write_text("today x\n")
+    for back in (2, 40):
+        day = time.strftime("%Y-%m-%d", time.localtime(time.time() - back * 86400))
+        with gzip.open(tmp_path / f"s3-access.log.{day}.gz", "wt") as f:
+            f.write(f"{back} days ago x\n")
+    assert logs.read_tail(str(p), 10, "x", days=7) == ["2 days ago x", "today x"]
+    assert logs.read_tail(str(p), 10, "x") == ["40 days ago x", "2 days ago x", "today x"]

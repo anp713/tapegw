@@ -243,7 +243,9 @@ The throughput chart is computed in the browser from catalog totals, so it start
 ## Logs
 
 `tapegw.logs` writes, besides stderr (journal), five files to `log_dir` (default `/var/log/tapegw`,
-`""` = journal only), rotated at midnight with `log_keep_days` (30) old files kept:
+`""` = journal only). At midnight each file is rotated to `name.log.YYYY-MM-DD` and compressed in the background
+to `name.log.YYYY-MM-DD.gz` (`GzipTimedRotatingFileHandler`; leftovers are compressed at start). Rotated files
+older than `log_keep_days` (default 3650 = 10 years) are deleted:
 
 | File | Logger | Content |
 | --- | --- | --- |
@@ -253,8 +255,9 @@ The throughput chart is computed in the browser from catalog totals, so it start
 | `s3-access.log` | `tapegw.s3access` | versitygw's access log (started with `--access-log stdout`, lines recognised by the supervisor; AWS server access log format), or one line per request from the builtin S3 server; `s3_access_log = false` turns it off |
 | `recall.log` | `tapegw.recalls` | one line per client-waited recall: result, bucket, key, size, cartridge, wait; read-ahead completions marked `readahead` |
 
-`tapegw logs [tapegw|tape|commands|s3|recall] [-n N] [-f] [--grep TEXT] [--tape BARCODE]` reads them (also
-the rotated files). The admin API serves `GET /logs?name=tape&lines=300&grep=011216` (max 2000 lines); the
+`tapegw logs [tapegw|tape|commands|s3|recall] [-n N] [-f] [--grep TEXT] [--tape BARCODE] [--days N]` reads them,
+including the rotated `.gz` files of the last `--days` (30; 0 = all). The admin API serves
+`GET /logs?name=tape&lines=300&grep=011216&days=7` (max 2000 lines, days 1–3660); the
 monitoring page's Logs tab uses it, on `ui_listen` only with `ui_show_logs = true` (default).
 
 ## Terminal monitor
@@ -353,8 +356,8 @@ dots and hyphens. The tape manifests keep the old name; the rename is recorded i
 ## Installation (any Linux distribution with systemd)
 
 ```
-tar xzf tapegw-1.5.0.tar.gz -C /root/src
-cd /root/src/tapegw-1.5.0
+tar xzf tapegw-1.5.1.tar.gz -C /root/src
+cd /root/src/tapegw-1.5.1
 ./install.sh --deps        # --deps installs OS packages with dnf, apt-get or zypper
 vi /etc/tapegw/tapegw.toml
 systemctl enable --now tapegw

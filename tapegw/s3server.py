@@ -753,7 +753,9 @@ class AdminHandler(BaseHTTPRequestHandler):
             return self._json({"name": name, "lines": [], "error": "log_dir is not set: logs go to the journal only"})
         n = max(1, min(int(q.get("lines", "200") or 200), 2000))
         path = os.path.join(cfg.log_dir, logs.LOG_FILES[name])
-        return self._json({"name": name, "file": path, "lines": logs.read_tail(path, n, q.get("grep", ""))})
+        days = max(1, min(int(q.get("days", "7") or 7), 3660))
+        return self._json({"name": name, "file": path, "days": days,
+                           "lines": logs.read_tail(path, n, q.get("grep", ""), days)})
 
     def _go(self):
         gw: Gateway = self.server.gw

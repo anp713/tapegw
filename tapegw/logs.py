@@ -9,19 +9,23 @@ With log_dir set (default /var/log/tapegw) tapegw writes, besides the journal (s
   s3-access.log   one line per S3 request (versitygw's access log, AWS server access log format)
   recall.log      one line per object a client waited for while it was read from tape
 
-Files rotate at midnight; log_keep_days old files are kept (name.log.YYYY-MM-DD).
+Files rotate at midnight to name.log.YYYY-MM-DD.gz (compressed); log_keep_days days are kept (default 3650 = 10 years).
 """
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import logging.handlers
 import os
+import re
 import shlex
+import shutil
 import subprocess
+import threading
 import time
 from collections import deque
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 LOG_FILES = {
     "tapegw": "tapegw.log",
@@ -42,10 +46,89 @@ _configured_dir: Optional[str] = None
 _handlers: List[tuple] = []                         # (logger, handler) added by setup()
 
 
+_ROTATED = re.compile(r"^\d{4}-\d{2}-\d{2}(\.gz)?$")
+
+
+def rotated_files(path: str) -> List[str]:
+    """Rotated files of a log, newest first: name.log.2026-12-12.gz, name.log.2026-12-11.gz, ...
+    (an uncompressed name.log.2026-12-12 while it is being compressed)."""
+    d, base = os.path.split(path)
+    by_day: Dict[str, str] = {}
+    try:
+        names = os.listdir(d or ".")
+    except OSError:
+        return []
+    for f in names:
+        if not f.startswith(base + "."):
+            continue
+        suffix = f[len(base) + 1:]
+        if not _ROTATED.match(suffix):
+            continue
+        day = suffix[:10]
+        if day not in by_day or f.endswith(".gz"):          # prefer the finished .gz
+            by_day[day] = f
+    return [os.path.join(d, by_day[k]) for k in sorted(by_day, reverse=True)]
+
+
+def _gzip(src: str):
+    """src -> src.gz (via a temporary name, so a half-written .gz is never seen), then remove src."""
+    dst, tmp = src + ".gz", src + ".gz.tmp"
+    try:
+        with open(src, "rb") as fin, gzip.open(tmp, "wb", compresslevel=6) as fout:
+            shutil.copyfileobj(fin, fout, 1 << 20)
+        os.chmod(tmp, os.stat(src).st_mode & 0o777)
+        os.replace(tmp, dst)
+        os.unlink(src)
+    except OSError as e:
+        logging.getLogger("tapegw").warning("cannot compress %s: %s", src, e)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+class GzipTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
+    """Rotates at midnight to name.log.YYYY-MM-DD, compresses that to .gz in the background and keeps
+    `keep_days` days of rotated files (deleting older ones)."""
+
+    def __init__(self, path: str, keep_days: int):
+        super().__init__(path, when="midnight", backupCount=0, encoding="utf-8", delay=True)
+        self.keep_days = max(0, keep_days)
+
+    def rotator(self, source, dest):
+        os.rename(source, dest)
+        threading.Thread(target=_gzip, args=(dest,), name="log-gzip", daemon=True).start()
+
+    def doRollover(self):
+        super().doRollover()
+        self.expire()
+
+    def expire(self):
+        if not self.keep_days:
+            return
+        cutoff = time.strftime("%Y-%m-%d", time.localtime(time.time() - self.keep_days * 86400))
+        for f in rotated_files(self.baseFilename):
+            day = f[len(self.baseFilename) + 1:][:10]
+            if day < cutoff:
+                for victim in (f, f + ".gz") if not f.endswith(".gz") else (f,):
+                    try:
+                        os.unlink(victim)
+                    except OSError:
+                        pass
+
+
+def compress_leftovers(log_dir: str):
+    """Compress rotated files left uncompressed (from tapegw 1.5.0, or a crash during compression)."""
+    for name in LOG_FILES.values():
+        for f in rotated_files(os.path.join(log_dir, name)):
+            if not f.endswith(".gz"):
+                threading.Thread(target=_gzip, args=(f,), name="log-gzip", daemon=True).start()
+
+
 def _handler(path: str, keep: int, fmt: str) -> logging.Handler:
-    h = logging.handlers.TimedRotatingFileHandler(path, when="midnight", backupCount=max(0, keep),
-                                                  encoding="utf-8", delay=True)
+    h = GzipTimedRotatingFileHandler(path, keep)
     h.setFormatter(logging.Formatter(fmt))
+    h.expire()
     return h
 
 
@@ -71,6 +154,7 @@ def setup(cfg, level: int = logging.INFO):
                 lg.addHandler(h)
                 _handlers.append((lg, h))
             _configured_dir = cfg.log_dir
+            compress_leftovers(cfg.log_dir)
     for lg in (cmd_log, s3_log, recall_log):
         lg.propagate = not cfg.log_dir           # without files they go to the journal
 
@@ -192,21 +276,21 @@ def _ltfs_level(line: str) -> str:
 
 # ---------------------------------------------------------------------------------- reading
 
-def read_tail(path: str, lines: int = 200, grep: str = "") -> List[str]:
-    """Last `lines` lines of a log file (with rotated files when needed), optionally only lines containing grep."""
-    files = [path]
-    d, base = os.path.split(path)
-    try:
-        rotated = sorted((f for f in os.listdir(d or ".") if f.startswith(base + ".")), reverse=True)
-    except OSError:
-        rotated = []
-    files += [os.path.join(d, f) for f in rotated]
+def read_tail(path: str, lines: int = 200, grep: str = "", days: int = 0) -> List[str]:
+    """Last `lines` lines of a log file (with rotated files when needed), optionally only lines containing grep.
+    days > 0: look back at most this many days of rotated files (0 = all)."""
+    rot = rotated_files(path)
+    if days > 0:
+        cutoff = time.strftime("%Y-%m-%d", time.localtime(time.time() - days * 86400))
+        rot = [f for f in rot if f[len(path) + 1:][:10] >= cutoff]
+    files = [path] + rot
     out: deque = deque(maxlen=lines)
     collected: List[List[str]] = []
     need = lines
     for f in files:                                     # newest first
         try:
-            with open(f, encoding="utf-8", errors="replace") as fh:
+            opener = gzip.open if f.endswith(".gz") else open
+            with opener(f, "rt", encoding="utf-8", errors="replace") as fh:
                 got = [ln.rstrip("\n") for ln in fh if not grep or grep in ln]
         except OSError:
             continue
