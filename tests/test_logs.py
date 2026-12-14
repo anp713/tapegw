@@ -180,7 +180,7 @@ def test_rotated_files_are_gzipped_and_expire_after_keep_days(tmp_path):
     import gzip
     import time
     path = str(tmp_path / "tape.log")
-    h = logs.GzipTimedRotatingFileHandler(path, keep_days=3650)
+    h = logs.GzipTimedRotatingFileHandler(path, keep_days=4383)
     h.setFormatter(logging.Formatter("%(message)s"))
     rec = lambda m: logging.LogRecord("t", logging.INFO, __file__, 1, m, None, None)   # noqa: E731
     h.emit(rec("yesterday 011216"))
@@ -193,9 +193,9 @@ def test_rotated_files_are_gzipped_and_expire_after_keep_days(tmp_path):
     assert gzip.open(tmp_path / gz, "rt").read() == "yesterday 011216\n"
     assert logs.read_tail(path, 10) == ["yesterday 011216", "today 011217"]
     assert logs.read_tail(path, 10, "011216") == ["yesterday 011216"]
-    # ten years and a day ago: deleted; nine years ago: kept
-    old = time.strftime("%Y-%m-%d", time.localtime(time.time() - 3651 * 86400))
-    keep = time.strftime("%Y-%m-%d", time.localtime(time.time() - 9 * 365 * 86400))
+    # twelve years and a day ago: deleted; eleven years ago: kept
+    old = time.strftime("%Y-%m-%d", time.localtime(time.time() - 4384 * 86400))
+    keep = time.strftime("%Y-%m-%d", time.localtime(time.time() - 11 * 365 * 86400))
     for day in (old, keep):
         with gzip.open(tmp_path / f"tape.log.{day}.gz", "wt") as f:
             f.write(day + "\n")
@@ -251,3 +251,7 @@ def test_old_data_starts_a_write_with_the_age_reason(make_gw, logdir):
 
 def test_default_batch_is_one_terabyte():
     assert Config().batch_min_bytes == 10**12
+
+
+def test_logs_are_kept_twelve_years_by_default():
+    assert Config().log_keep_days == 4383

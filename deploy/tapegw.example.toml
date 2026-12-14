@@ -30,7 +30,7 @@ admin_listen  = "127.0.0.1:8334"     # unauthenticated admin API: keep it on loo
 # Rotated at midnight and compressed (name.log.YYYY-MM-DD.gz). Show them with `tapegw logs <name>` or in
 # the web page's Logs tab; zcat/zgrep read the old ones.
 log_dir       = "/var/log/tapegw"      # "" = journal only
-log_keep_days = 3650                   # 10 years
+log_keep_days = 4383                   # 12 years
 s3_access_log = true
 access_key    = "CHANGE-ME-ACCESS"   # empty access_key/secret_key disables auth (dev only!)
 secret_key    = "CHANGE-ME-SECRET-AT-LEAST-32-CHARS"

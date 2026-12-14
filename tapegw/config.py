@@ -49,7 +49,7 @@ class Config:
     versitygw_fsync: bool = True              # fsync each upload before it is acknowledged
     versitygw_request_log: bool = False       # one log line per S3 request in tapegw's log (busy with Starfish)
     log_dir: str = "/var/log/tapegw"          # log files (tapegw, tape, commands, s3-access, recall); "" = journal only
-    log_keep_days: int = 3650                 # rotated daily and compressed (.gz); kept this many days (10 years)
+    log_keep_days: int = 4383                 # rotated daily and compressed (.gz); kept this many days (12 years)
     s3_access_log: bool = True                # versitygw's per-request access log -> <log_dir>/s3-access.log
     listen: str = "0.0.0.0:8333"
     admin_listen: str = "127.0.0.1:8334"      # unauthenticated: keep on loopback

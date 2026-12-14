@@ -9,7 +9,7 @@ With log_dir set (default /var/log/tapegw) tapegw writes, besides the journal (s
   s3-access.log   one line per S3 request (versitygw's access log, AWS server access log format)
   recall.log      one line per object a client waited for while it was read from tape
 
-Files rotate at midnight to name.log.YYYY-MM-DD.gz (compressed); log_keep_days days are kept (default 3650 = 10 years).
+Files rotate at midnight to name.log.YYYY-MM-DD.gz (compressed); log_keep_days days are kept (default 4383 = 12 years).
 """
 from __future__ import annotations
 

@@ -245,7 +245,7 @@ The throughput chart is computed in the browser from catalog totals, so it start
 `tapegw.logs` writes, besides stderr (journal), five files to `log_dir` (default `/var/log/tapegw`,
 `""` = journal only). At midnight each file is rotated to `name.log.YYYY-MM-DD` and compressed in the background
 to `name.log.YYYY-MM-DD.gz` (`GzipTimedRotatingFileHandler`; leftovers are compressed at start). Rotated files
-older than `log_keep_days` (default 3650 = 10 years) are deleted:
+older than `log_keep_days` (default 4383 = 12 years) are deleted:
 
 | File | Logger | Content |
 | --- | --- | --- |
@@ -257,7 +257,7 @@ older than `log_keep_days` (default 3650 = 10 years) are deleted:
 
 `tapegw logs [tapegw|tape|commands|s3|recall] [-n N] [-f] [--grep TEXT] [--tape BARCODE] [--days N]` reads them,
 including the rotated `.gz` files of the last `--days` (30; 0 = all). The admin API serves
-`GET /logs?name=tape&lines=300&grep=011216&days=7` (max 2000 lines, days 1–3660); the
+`GET /logs?name=tape&lines=300&grep=011216&days=7` (max 2000 lines, days 1–4400); the
 monitoring page's Logs tab uses it, on `ui_listen` only with `ui_show_logs = true` (default).
 
 ## Terminal monitor
@@ -356,8 +356,8 @@ dots and hyphens. The tape manifests keep the old name; the rename is recorded i
 ## Installation (any Linux distribution with systemd)
 
 ```
-tar xzf tapegw-1.5.2.tar.gz -C /root/src
-cd /root/src/tapegw-1.5.2
+tar xzf tapegw-1.5.3.tar.gz -C /root/src
+cd /root/src/tapegw-1.5.3
 ./install.sh --deps        # --deps installs OS packages with dnf, apt-get or zypper
 vi /etc/tapegw/tapegw.toml
 systemctl enable --now tapegw

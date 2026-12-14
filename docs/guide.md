@@ -299,7 +299,7 @@ ss -ltnp | grep 8333                 # python3.11 = built-in, versitygw = versit
 | --- | --- |
 | Gateway server | `tapegw`, Rocky Linux 9.4, Python 3.11 |
 | Address for clients | `tapegw.example.org` (DNS name of the server) |
-| Software | tapegw 1.5.2 (tar archive, `install.sh`): tapegw, versitygw (commit 5c08868) and the plugin |
+| Software | tapegw 1.5.3 (tar archive, `install.sh`): tapegw, versitygw (commit 5c08868) and the plugin |
 | Catalog | PostgreSQL 13, database `tapegw`, owner `root`, socket `/run/postgresql` |
 | Tape software | LTFS 2.4.9.1, open source, built from source |
 | Library | Quantum Scalar i6000, firmware 841Q, own partition for tapegw |
@@ -335,7 +335,7 @@ Ten steps take a prepared server to a first object on two LTO-9 cartridges. They
 1. Check the hardware: `lsscsi -g | grep -E 'ULTRIUM-TD9|mediumx'` lists both LTO-9 drives and the changer.
 2. Install packages: on Rocky/RHEL 9 `dnf install -y python3.11 python3.11-psycopg2 mtx sg3_utils lsscsi fuse`; on other distributions `./install.sh --deps` in step 4 installs the equivalents.
 3. Build LTFS: `./ltfs_build.sh`; the last lines list the drives under "Tape Device list".
-4. Install tapegw: `tar xzf tapegw-1.5.2.tar.gz -C /root/src`, then `cd /root/src/tapegw-1.5.2 && ./install.sh`.
+4. Install tapegw: `tar xzf tapegw-1.5.3.tar.gz -C /root/src`, then `cd /root/src/tapegw-1.5.3 && ./install.sh`.
 5. Create the catalog database: `sudo -u postgres createuser root` and `sudo -u postgres createdb -O root -E UTF8 -T template0 tapegw`.
 6. Create the config: copy `/etc/tapegw/tapegw.example.toml` to `/etc/tapegw/tapegw.toml` and set the values in the configuration table (detailed guide, step 8).
 7. Start: `systemctl enable --now tapegw`; `tapegw status` shows the catalog and `S3 (versitygw) … running`.
@@ -401,14 +401,14 @@ The LTFS layer was proven on 4 December 2026 with LTO-7 (format, mount, write, e
 tapegw comes as a tar archive with an installer that works on any Linux distribution with systemd and Python 3.11 or newer. It needs no compiler and no Go: versitygw and the plugin are included prebuilt (x86\_64, glibc 2.34 or newer, as on RHEL/Rocky/Alma 9, Debian 12 and Ubuntu 22.04 and newer). On other systems `/opt/tapegw/deploy/build_versitygw.sh` builds them from source, or tapegw runs with its own S3 server.
 
 ```
-mkdir -p /root/src && tar xzf tapegw-1.5.2.tar.gz -C /root/src
-cd /root/src/tapegw-1.5.2
+mkdir -p /root/src && tar xzf tapegw-1.5.3.tar.gz -C /root/src
+cd /root/src/tapegw-1.5.3
 ./install.sh            # add --deps to install the OS packages as well
 ```
 
 `install.sh` puts the program in `/opt/tapegw`, versitygw and the plugin in `/opt/tapegw/libexec`, the command in `/usr/local/bin/tapegw`, the service in `/etc/systemd/system/tapegw.service` and the example config in `/etc/tapegw/tapegw.example.toml`. It finds the newest Python 3.11+ itself (or takes `--python PATH`), restores SELinux labels where SELinux is active, creates `/etc/tapegw/tapegw.toml` only once, and never restarts a running tapegw, because a restart unmounts the cartridges. `/opt/tapegw/uninstall.sh` removes the program again and keeps config, catalog and cache.
 
-Check: `tapegw --help` lists the commands; `tapegw --version` (or `cat /opt/tapegw/VERSION`) shows 1.5.2. The version that is actually running is in the web page header, in the title line of `tapegw top` and in the first line of `tapegw status`; after an update `tapegw status` warns until tapegw has been restarted. If bash still runs an older `tapegw` from another path, run `hash -r`. Moving from the earlier RPM installation: `./deploy/migrate_rpm_to_tar.sh` from the unpacked archive (stops tapegw, removes the RPM, installs, fixes the paths in `tapegw.toml`, starts tapegw).
+Check: `tapegw --help` lists the commands; `tapegw --version` (or `cat /opt/tapegw/VERSION`) shows 1.5.3. The version that is actually running is in the web page header, in the title line of `tapegw top` and in the first line of `tapegw status`; after an update `tapegw status` warns until tapegw has been restarted. If bash still runs an older `tapegw` from another path, run `hash -r`. Moving from the earlier RPM installation: `./deploy/migrate_rpm_to_tar.sh` from the unpacked archive (stops tapegw, removes the RPM, installs, fixes the paths in `tapegw.toml`, starts tapegw).
 
 ### 6. Catalog database
 
@@ -458,7 +458,7 @@ Start from `/etc/tapegw/tapegw.example.toml`, copy it to `/etc/tapegw/tapegw.tom
 | `max_writers` | `2` | both drives write one pair; a recall waits for the next free drive |
 | `recall_gather_s`, `recall_quiet_s` | `15`, `3` (defaults) | collect requests for one batch before a cartridge is mounted |
 | `recall_readahead`, `recall_readahead_max_bytes` | `true`, `"100GiB"` (defaults) | a read from tape also reads the rest of the folder on that cartridge |
-| `batch_min_bytes`, `batch_max_age_s` | `"1TB"`, `21600` (also the defaults since 1.5.2) | start a batch at 1 TB or after 6 hours; `tape.log` says which of the two (or a flush) started each write |
+| `batch_min_bytes`, `batch_max_age_s` | `"1TB"`, `21600` (also the defaults since 1.5.3) | start a batch at 1 TB or after 6 hours; `tape.log` says which of the two (or a flush) started each write |
 | `tape_capacity_bytes` | `"17500GB"` | set to what `mkltfs` reports on the first LTO-9 cartridge |
 | `barcode_regex` | `^[A-Z0-9]{6}$` | the library reports 6-character barcodes |
 | `auto_format` | `true` | blank cartridges are formatted on first use |
@@ -639,7 +639,7 @@ On port 8335, restore and maintenance actions work only with `ui_allow_restore` 
 
 ### Logs
 
-tapegw writes five log files to `/var/log/tapegw` (setting `log_dir`). At midnight each file is rotated and compressed with gzip, for example `tape.log.2026-12-12.gz`. Rotated files are kept for 10 years (`log_keep_days = 3650`) and then deleted. `zcat`, `zless` and `zgrep` read them directly, for example `zgrep 011216 /var/log/tapegw/tape.log.2026-*.gz`.
+tapegw writes five log files to `/var/log/tapegw` (setting `log_dir`). At midnight each file is rotated and compressed with gzip, for example `tape.log.2026-12-12.gz`. Rotated files are kept for 12 years (`log_keep_days = 4383`) and then deleted. `zcat`, `zless` and `zgrep` read them directly, for example `zgrep 011216 /var/log/tapegw/tape.log.2026-*.gz`.
 
 | File | `tapegw logs …` | What it holds |
 | --- | --- | --- |
@@ -657,12 +657,12 @@ tapegw logs commands -n 100           # the last 100 library and LTFS commands
 tapegw logs recall -f                 # follow what clients are waiting for
 tapegw logs s3 --grep s3_GetObject    # S3 reads
 tapegw logs tapegw --grep ERROR       # errors only
-tapegw logs tape --tape 011216 --days 0   # the full history of 011216, all 10 years
+tapegw logs tape --tape 011216 --days 0   # the full history of 011216, all 12 years
 ```
 
-`tapegw logs` looks back 30 days in the compressed files by default (`--days`, `0` = everything). The web page's Logs tab has a period selector (today, 7 days, 30 days, 1 year, 10 years).
+`tapegw logs` looks back 30 days in the compressed files by default (`--days`, `0` = everything). The web page's Logs tab has a period selector (today, 7 days, 30 days, 1 year, 12 years).
 
-**Disk space for 10 years.** Compressed logs take roughly a tenth of their plain size. `s3-access.log` is by far the largest: about 350 bytes per S3 request, so 100,000 requests a day come to about 3.5 MB a day compressed, or about 13 GB in 10 years. Starfish Storage archives large tar files, so the real number of requests is usually much lower. Check from time to time with `du -sh /var/log/tapegw`.
+**Disk space for 12 years.** Compressed logs take roughly a tenth of their plain size. `s3-access.log` is by far the largest: about 350 bytes per S3 request, so 100,000 requests a day come to about 3.5 MB a day compressed, or about 15 GB in 12 years. Starfish Storage archives large tar files, so the real number of requests is usually much lower. Check from time to time with `du -sh /var/log/tapegw`.
 
 The web page's **Logs** tab shows the same files. On port 8335 it can be switched off with `ui_show_logs = false`, because the S3 log shows client IPs and access key IDs.
 
@@ -988,7 +988,7 @@ tapegw restarts versitygw by itself, waiting up to 30 seconds between attempts; 
 
 | Part | Version |
 | --- | --- |
-| tapegw | 1.5.2, tar archive with `install.sh` |
+| tapegw | 1.5.3, tar archive with `install.sh` |
 | versitygw | commit 5c08868 (4 December 2026), Go 1.26.0, built with `-tags noasm` |
 | PostgreSQL | 13.16 (Rocky 9); Python driver `python3.11-psycopg2` 2.9.3 |
 | LTFS | 2.4.9.1, open source |
@@ -1019,7 +1019,7 @@ The IBM `lin_tape` driver and IBM's packaged LTFS are not needed.
 
 | Part | Source | License |
 | --- | --- | --- |
-| tapegw (catalog, cache, tape writer, recall, maintenance, web page, CLI) | written for this project in Python 3.11, standard library only; source archive `tapegw-1.5.2.tar.gz`, installed in `/opt/tapegw/tapegw` | own code |
+| tapegw (catalog, cache, tape writer, recall, maintenance, web page, CLI) | written for this project in Python 3.11, standard library only; source archive `tapegw-1.5.3.tar.gz`, installed in `/opt/tapegw/tapegw` | own code |
 | tapegw's own S3 server (`s3_frontend = "builtin"`) | `tapegw/s3server.py` and `tapegw/s3auth.py` in the same archive; written for tapegw from Amazon's public [S3 API reference](https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html) and [Signature Version 4](https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-authenticating-requests.html) documentation; no code copied from other S3 projects | own code |
 | versitygw (`s3_frontend = "versitygw"`) | [github.com/versity/versitygw](https://github.com/versity/versitygw), commit 5c08868, shipped prebuilt in the archive (vendor/); licence files in `/opt/tapegw/licenses/` | Apache-2.0 |
 | tapegw plugin for versitygw | Go source in `versitygw-plugin/` of the source archive and in `/opt/tapegw/versitygw-plugin` | own code |

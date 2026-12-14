@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.3 (2026-12-14)
+
+* Log files are kept for 12 years (`log_keep_days = 4383`, was 3650). The Logs tab's longest period is 12 years.
+
 ## 1.5.2 (2026-12-13)
 
 * `batch_min_bytes` defaults to 1 TB (was 100 GiB), as the guide recommends for LTO-9.
