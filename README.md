@@ -92,7 +92,7 @@ Archive (with the open OTFormat tape format), XenData and QStar.
 
 This project was developed at [Helmholtz Munich – German Research Center for Environmental Health (HMGU)](https://www.helmholtz-munich.de/).
 
-Contact: Anton Pointner, [anton.pointner@helmholtz-munich.de](mailto:anton.pointner@helmholtz-munich.de)
+Questions, bug reports and suggestions: please open an issue on [GitHub Issues](https://github.com/anp713/tapegw/issues).
 
 ## License
 
