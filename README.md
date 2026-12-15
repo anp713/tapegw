@@ -88,6 +88,12 @@ LTFS cartridges and robot control in one small package. Related work:
 Commercial S3-to-tape products include PoINT Archival Gateway, Spectra Logic BlackPearl, Fujifilm Object
 Archive (with the open OTFormat tape format), XenData and QStar.
 
+## About
+
+This project was developed at [Helmholtz Munich – German Research Center for Environmental Health (HMGU)](https://www.helmholtz-munich.de/).
+
+Contact: Anton Pointner, [anton.pointner@helmholtz-munich.de](mailto:anton.pointner@helmholtz-munich.de)
+
 ## License
 
 Apache License 2.0, see [LICENSE](LICENSE). The release archive also contains an unmodified build of
