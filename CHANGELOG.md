@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.4 (2026-12-16)
+
+* Fix (1.5.1–1.5.3): a log file that had not been written before the first midnight (often `s3-access.log`,
+  `tape.log`, `commands.log`, `recall.log`) failed on every line with "Logging error ... FileNotFoundError"
+  in the journal, and its lines were lost. A failed rotation no longer loses lines, and two rotations
+  named after the same day keep both files (`name.log.2026-12-14.gz`, `name.log.2026-12-14.1.gz`); before,
+  the second could delete the first while it was being compressed.
+
 ## 1.5.3 (2026-12-14)
 
 * Log files are kept for 12 years (`log_keep_days = 4383`, was 3650). The Logs tab's longest period is 12 years.

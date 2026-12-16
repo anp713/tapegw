@@ -22,6 +22,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -46,7 +47,7 @@ _configured_dir: Optional[str] = None
 _handlers: List[tuple] = []                         # (logger, handler) added by setup()
 
 
-_ROTATED = re.compile(r"^\d{4}-\d{2}-\d{2}(\.gz)?$")
+_ROTATED = re.compile(r"^\d{4}-\d{2}-\d{2}(\.\d+)?(\.gz)?$")
 
 
 def rotated_files(path: str) -> List[str]:
@@ -64,10 +65,22 @@ def rotated_files(path: str) -> List[str]:
         suffix = f[len(base) + 1:]
         if not _ROTATED.match(suffix):
             continue
-        day = suffix[:10]
-        if day not in by_day or f.endswith(".gz"):          # prefer the finished .gz
-            by_day[day] = f
-    return [os.path.join(d, by_day[k]) for k in sorted(by_day, reverse=True)]
+        key = suffix[:-3] if suffix.endswith(".gz") else suffix          # 2026-12-14 or 2026-12-14.1
+        if key not in by_day or f.endswith(".gz"):                     # prefer the finished .gz
+            by_day[key] = f
+
+    def order(k):
+        day, _, n = k.partition(".")
+        return day, int(n or 0)
+    return [os.path.join(d, by_day[k]) for k in sorted(by_day, key=order, reverse=True)]
+
+
+def _free_name(dest: str) -> str:
+    """name.log.2026-12-14 is taken (two rotations named after the same day): name.log.2026-12-14.1, .2, ..."""
+    i = 1
+    while any(os.path.exists(f"{dest}.{i}{x}") for x in ("", ".gz", ".gz.tmp")):
+        i += 1
+    return f"{dest}.{i}"
 
 
 def _gzip(src: str):
@@ -95,8 +108,26 @@ class GzipTimedRotatingFileHandler(logging.handlers.TimedRotatingFileHandler):
         super().__init__(path, when="midnight", backupCount=0, encoding="utf-8", delay=True)
         self.keep_days = max(0, keep_days)
 
+    def rotation_filename(self, default_name):
+        # The base class deletes an existing file of the target name before rotating; that file may be
+        # the previous rotation still being compressed. Pick a name that is not taken instead.
+        if os.path.exists(default_name) or os.path.exists(default_name + ".gz") or \
+                os.path.exists(default_name + ".gz.tmp"):
+            return _free_name(default_name)
+        return default_name
+
     def rotator(self, source, dest):
-        os.rename(source, dest)
+        # The file is created only with its first line (delay=True). If midnight passed before that, there
+        # is nothing to rotate yet: skip, so the line is written instead of failing on every emit.
+        if not os.path.exists(source):
+            return
+        if os.path.exists(dest) or os.path.exists(dest + ".gz") or os.path.exists(dest + ".gz.tmp"):
+            dest = _free_name(dest)
+        try:
+            os.rename(source, dest)
+        except OSError as e:          # never let a failed rotation lose log lines: keep writing to the old file
+            sys.stderr.write(f"tapegw: cannot rotate {source}: {e}\n")
+            return
         threading.Thread(target=_gzip, args=(dest,), name="log-gzip", daemon=True).start()
 
     def doRollover(self):

@@ -255,3 +255,45 @@ def test_default_batch_is_one_terabyte():
 
 def test_logs_are_kept_twelve_years_by_default():
     assert Config().log_keep_days == 4383
+
+
+def test_first_line_after_midnight_for_a_file_never_written(tmp_path):
+    """1.5.1-1.5.3 bug: a log file not yet created when midnight passed raised FileNotFoundError on every
+    line (rotation renamed a missing file) and all its lines were lost."""
+    import time
+    path = str(tmp_path / "s3-access.log")
+    h = logs.GzipTimedRotatingFileHandler(path, keep_days=4383)
+    h.setFormatter(logging.Formatter("%(message)s"))
+    errors = []
+    h.handleError = lambda record: errors.append(record)
+    h.rolloverAt = time.time() - 3600                    # midnight passed, file never written
+    for i in range(3):
+        h.emit(logging.LogRecord("t", logging.INFO, __file__, 1, f"line {i}", None, None))
+    h.flush()
+    assert errors == []
+    assert open(path).read() == "line 0\nline 1\nline 2\n"
+    assert h.rolloverAt > time.time(), "next rollover scheduled"
+    h.close()
+
+
+def test_two_rotations_named_after_the_same_day_keep_both(tmp_path):
+    import gzip
+    path = str(tmp_path / "tape.log")
+    h = logs.GzipTimedRotatingFileHandler(path, keep_days=4383)
+    h.setFormatter(logging.Formatter("%(message)s"))
+    rec = lambda m: logging.LogRecord("t", logging.INFO, __file__, 1, m, None, None)   # noqa: E731
+    h.emit(rec("first"))
+    h.doRollover()
+    h.rolloverAt -= 86400                                # same date name again
+    h.emit(rec("second"))
+    h.doRollover()
+    h.emit(rec("third"))
+    h.flush()
+    try:
+        wait_for(lambda: sum(f.endswith(".gz") for f in os.listdir(tmp_path)) == 2, timeout=5, msg="two .gz files")
+    except AssertionError:
+        raise AssertionError(sorted(os.listdir(tmp_path)))
+    assert sorted(gzip.open(tmp_path / f, "rt").read() for f in os.listdir(tmp_path) if f.endswith(".gz")) == \
+        ["first\n", "second\n"]
+    assert logs.read_tail(path, 10) == ["first", "second", "third"]
+    h.close()
